@@ -2,7 +2,7 @@
 import type { ComputedRef, Ref } from "vue"
 import { computed, inject } from "vue"
 import type { HTMLAttributes } from "vue"
-import { Icon } from "@iconify/vue"
+import { X } from "@lucide/vue"
 import { cn } from '@/utils/shadcn'
 
 const props = defineProps<{
@@ -34,7 +34,7 @@ const canDismissForever = computed(() => allowDismissForever?.value ?? false)
           aria-label="Close alert"
           @click="closeAlert"
         >
-          <Icon icon="mdi:close" class="h-4 w-4" />
+          <X aria-hidden="true" class="h-4 w-4" />
         </button>
       </template>
       <template v-else>

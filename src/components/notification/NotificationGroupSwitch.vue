@@ -47,7 +47,6 @@ interface Props {
   initialGroups?: Group[];
   initialCategories?: Category[];
   categoriesByGroup?: Record<string, Category[]>;
-  loading?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -56,7 +55,6 @@ const props = withDefaults(defineProps<Props>(), {
   initialGroups: () => [],
   initialCategories: () => [],
   categoriesByGroup: () => ({ all: [] }),
-  loading: false,
 });
 
 const emit = defineEmits<{
@@ -328,78 +326,60 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div
-    class="filter-toolbar mb-4 rounded-lg border border-border/70 bg-card p-1.5 shadow-sm"
-    :class="{ 'filter-toolbar-loading': props.loading }"
-    :aria-busy="props.loading"
-  >
-    <div class="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[190px_minmax(0,1fr)] sm:items-center">
-      <div class="group-control min-w-0 rounded-md">
-        <DropdownMenu v-model:open="groupMenuOpen">
-          <DropdownMenuTrigger as-child>
-            <Button
-              variant="ghost"
-              size="sm"
-              class="group-trigger isolate flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md bg-muted/50 px-2.5 text-foreground ring-1 ring-inset ring-transparent hover:bg-muted hover:ring-border/70 focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
-              aria-label="Choose notification group"
+  <div class="mb-4 grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-center">
+    <div class="group-control min-w-0 rounded-md">
+      <DropdownMenu v-model:open="groupMenuOpen">
+        <DropdownMenuTrigger as-child>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="group-trigger w-full min-w-0 justify-start border bg-card px-3 shadow-xs hover:bg-muted"
+            :aria-label="`Choose notification group, ${currentGroupName}`"
+          >
+            <Layers3 class="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span class="min-w-0 flex-1 truncate text-left font-medium">{{ currentGroupName }}</span>
+            <ChevronDown
+              class="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200"
+              :class="{ 'rotate-180': groupMenuOpen }"
+            />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent :side-offset="6" align="start" class="group-menu w-[228px] rounded-lg p-1.5 shadow-lg">
+          <DropdownMenuItem
+            v-for="group in groups"
+            :key="group.id"
+            class="mb-1 min-h-10 gap-2.5 rounded-md px-2.5 py-2 transition-colors last:mb-0"
+            :class="{
+              'bg-accent/80 text-accent-foreground': currentGroup === group.id,
+              'hover:bg-accent/50': currentGroup !== group.id,
+            }"
+            @click="handleGroupChange(group.id)"
+          >
+            <Check
+              class="h-4 w-4 shrink-0 transition-opacity"
+              :class="currentGroup === group.id ? 'opacity-100' : 'opacity-0'"
+            />
+            <span class="min-w-0 flex-1 truncate">{{ group.name }}</span>
+            <span
+              v-if="group.count !== undefined"
+              class="min-w-6 rounded-sm bg-muted/70 px-1.5 py-0.5 text-center text-[10px] font-semibold tabular-nums text-muted-foreground"
             >
-              <Layers3 class="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span class="max-w-[180px] truncate text-sm font-medium">{{ currentGroupName }}</span>
-              <ChevronDown
-                class="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200"
-                :class="{ 'rotate-180': groupMenuOpen }"
-              />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent :side-offset="6" align="start" class="group-menu w-[228px] rounded-lg p-1.5 shadow-lg">
-            <DropdownMenuItem
-              v-for="group in groups"
-              :key="group.id"
-              class="mb-1 min-h-10 gap-2.5 rounded-md px-2.5 py-2 transition-colors last:mb-0"
-              :class="{
-                'bg-accent/80 text-accent-foreground': currentGroup === group.id,
-                'hover:bg-accent/50': currentGroup !== group.id,
-              }"
-              @click="handleGroupChange(group.id)"
-            >
-              <Check
-                class="h-4 w-4 shrink-0 transition-opacity"
-                :class="currentGroup === group.id ? 'opacity-100' : 'opacity-0'"
-              />
-              <span class="min-w-0 flex-1 truncate">{{ group.name }}</span>
-              <span
-                v-if="group.count !== undefined"
-                class="min-w-6 rounded-sm bg-muted/70 px-1.5 py-0.5 text-center text-[10px] font-semibold tabular-nums text-muted-foreground"
-              >
-                {{ group.count }}
-              </span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-
-      <NotificationCategorySwitch
-        :categories="categories"
-        :currentCategory="currentCategory"
-        @categoryChange="handleCategoryChange"
-      />
+              {{ group.count }}
+            </span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
+
+    <NotificationCategorySwitch
+      :categories="categories"
+      :currentCategory="currentCategory"
+      @categoryChange="handleCategoryChange"
+    />
   </div>
 </template>
 
 <style scoped>
-.filter-toolbar {
-  transition:
-    background-color 180ms ease,
-    border-color 180ms ease,
-    box-shadow 180ms ease;
-}
-
-.filter-toolbar:focus-within {
-  border-color: hsl(var(--foreground) / 0.2);
-  box-shadow: 0 0 0 3px hsl(var(--ring) / 0.08);
-}
-
 .group-trigger[data-state='open'] {
   background-color: hsl(var(--accent));
   box-shadow: inset 0 0 0 1px hsl(var(--foreground) / 0.1);
@@ -413,16 +393,7 @@ onUnmounted(() => {
     color 160ms ease;
 }
 
-.group-trigger:focus-visible {
-  outline: none;
-}
-
-.filter-toolbar-loading {
-  border-color: hsl(var(--foreground) / 0.14);
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .filter-toolbar,
   .group-trigger,
   .group-trigger :deep(svg) {
     transition: none;

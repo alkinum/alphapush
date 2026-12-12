@@ -1,0 +1,45 @@
+---
+const contours = Array.from({ length: 36 }, (_, i) => {
+  // The curves fan out at the edges and converge behind the mark.
+  return `M-10 ${275 + i * 8}
+    C175 ${260 + i * 11} 180 ${610 - i * 7} 420 ${500 - i * 2}
+    S800 ${240 + i * 3} 1020 ${430 - i}
+    S1320 ${610 - i * 11} 1610 ${260 + i * 10}`;
+});
+---
+
+<svg class="waves" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true" fill="none">
+  <defs>
+    <linearGradient id="contour" gradientUnits="userSpaceOnUse" x1="0" x2="1600">
+      <stop stop-color="currentColor" stop-opacity=".28" />
+      <stop offset=".19" stop-color="currentColor" stop-opacity=".5" />
+      <stop offset=".39" stop-color="currentColor" stop-opacity="0" />
+      <stop offset=".61" stop-color="currentColor" stop-opacity="0" />
+      <stop offset=".81" stop-color="currentColor" stop-opacity=".5" />
+      <stop offset="1" stop-color="currentColor" stop-opacity=".28" />
+    </linearGradient>
+  </defs>
+  {contours.map((d, i) => (
+    <path d={d} stroke="url(#contour)" stroke-opacity={0.18 + 0.5 * Math.sin(Math.PI * i / 35)}
+      stroke-width="0.85" vector-effect="non-scaling-stroke" />
+  ))}
+</svg>
+
+<style>
+  .waves {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -1;
+    pointer-events: none;
+    color: hsl(var(--muted-foreground));
+  }
+  @media (max-width: 48rem) {
+    .waves {
+      top: 3%;
+      height: 52%;
+      opacity: .72;
+    }
+  }
+</style>

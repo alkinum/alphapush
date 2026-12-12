@@ -4,122 +4,120 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 3.9%;
-
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
-
+    color-scheme: light dark;
+    --background: 220 16% 97%;
+    --foreground: 225 13% 11%;
+    --muted: 220 13% 93%;
+    --muted-foreground: 222 8% 38%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
-
     --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
-
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
-
-    --primary: 240 5.9% 10%;
-    --primary-foreground: 0 0% 98%;
-
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
-
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
-
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-
-    --warning: 45 100% 50%;
-    --warning-foreground: 45 100% 15%;
-
-    --ring: 240 10% 3.9%;
-
-    --radius: 0.5rem;
+    --border: 220 12% 87%;
+    --input: 220 7% 55%;
+    --primary: 225 10% 11%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 12% 93%;
+    --accent: 220 13% 90%;
+    --destructive: 355 65% 42%;
+    --destructive-foreground: 0 0% 100%;
+    --warning: 32 95% 31%;
+    --ring: 223 48% 45%;
+    --highlight: 224 57% 44%;
+    --shadow: 220 30% 10% / 0.05;
+    --radius: 0.625rem;
   }
 
-  .dark {
-    color-scheme: dark;
-    --background: 228 20% 7%;
-    --foreground: 220 20% 94%;
-    --muted: 228 14% 16%;
-    --muted-foreground: 224 10% 66%;
-    --popover: 228 17% 11%;
-    --popover-foreground: 220 20% 94%;
-    --card: 228 17% 10%;
-    --card-foreground: 220 20% 94%;
-    --border: 228 14% 21%;
-    --input: 228 14% 24%;
-    --primary: 225 28% 93%;
-    --primary-foreground: 228 20% 12%;
-    --secondary: 228 15% 17%;
-    --secondary-foreground: 220 20% 92%;
-    --accent: 228 20% 20%;
-    --accent-foreground: 224 35% 92%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
-    --warning: 40 80% 65%;
-    --warning-foreground: 45 100% 90%;
-    --ring: 230 55% 75%;
-    --highlight: 232 65% 78%;
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: 225 13% 6%;
+      --foreground: 220 12% 96%;
+      --muted: 225 8% 16%;
+      --muted-foreground: 220 8% 68%;
+      --popover: 225 9% 12%;
+      --card: 225 10% 10%;
+      --border: 225 7% 20%;
+      --input: 222 5% 44%;
+      --primary: 220 14% 96%;
+      --primary-foreground: 225 12% 9%;
+      --secondary: 225 8% 18%;
+      --accent: 225 8% 22%;
+      --destructive: 355 61% 43%;
+      --warning: 39 87% 71%;
+      --ring: 222 70% 79%;
+      --highlight: 222 85% 79%;
+      --shadow: 230 20% 1% / 0.18;
+    }
   }
-}
 
-@layer base {
-  * {
-    @apply border-border;
+  :root {
+    --popover-foreground: var(--foreground);
+    --card-foreground: var(--foreground);
+    --secondary-foreground: var(--foreground);
+    --accent-foreground: var(--foreground);
+    --warning-foreground: var(--background);
+    background-color: hsl(var(--background));
+    scrollbar-color: hsl(var(--muted-foreground) / 0.45) transparent;
   }
+
+  * { @apply border-border; }
 
   body {
     @apply bg-background text-foreground;
-    background-image:
-      radial-gradient(ellipse 75% 480px at 20% 0%, hsl(233 50% 38% / 0.16), transparent 100%),
-      radial-gradient(ellipse 65% 540px at 100% 20%, hsl(205 45% 30% / 0.09), transparent 100%);
-    background-attachment: fixed;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background-image: radial-gradient(ellipse 70rem 33rem at 50% -12rem, hsl(222 22% 64% / 0.14), transparent);
+    background-repeat: no-repeat;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
-  ::selection { background: hsl(var(--primary) / 0.22); }
+  ::selection { background: hsl(var(--highlight) / 0.28); }
   :focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 3px; }
+  :where(button:not(:disabled), summary, [role="menuitem"]) { cursor: pointer; }
+  :where(svg.lucide) { stroke-width: 1.8; }
 
-  /* Custom scrollbar styling */
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  ::-webkit-scrollbar-thumb {
-    background: hsl(var(--muted-foreground) / 0.3);
-    border-radius: 3px;
-    transition: background 0.2s;
-  }
-
-  ::-webkit-scrollbar-thumb:hover {
-    background: hsl(var(--muted-foreground) / 0.5);
-  }
-
-  ::-webkit-scrollbar-thumb:active {
-    background: hsl(var(--muted-foreground) / 0.7);
+  @media (forced-colors: active) {
+    :focus-visible { outline: 2px solid Highlight !important; }
+    [aria-pressed="true"], .notification-card.selected { outline: 2px solid Highlight; }
   }
 }
 
 @layer components {
-  .app-surface {
-    background-image: linear-gradient(155deg, hsl(0 0% 100% / 0.025), transparent 55%);
-    box-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.025), 0 4px 16px hsl(228 30% 2% / 0.12);
+  .app-shell {
+    width: min(100%, 48rem);
+    margin-inline: auto;
+    padding-inline: clamp(1rem, 4vw, 1.75rem);
+    padding-bottom: max(2rem, env(safe-area-inset-bottom));
   }
-  .app-navbar {
-    background-image: linear-gradient(110deg, hsl(230 24% 17% / 0.5), transparent 65%);
-    box-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.035), 0 8px 28px hsl(228 30% 2% / 0.16);
+  .app-surface {
+    background-image: linear-gradient(155deg, hsl(0 0% 100% / 0.022), transparent 55%);
+    box-shadow: 0 1px 3px hsl(var(--shadow)), 0 6px 22px hsl(var(--shadow));
+  }
+  .brand-icon {
+    border-radius: 23%;
+    box-shadow: 0 0 0 1px hsl(0 0% 50% / 0.26), 0 2px 5px hsl(var(--shadow));
+  }
+  .page-title {
+    font-size: clamp(1.5rem, 1.25rem + 1vw, 1.875rem);
+    line-height: 1.2;
+    font-weight: 650;
+    letter-spacing: -0.04em;
+  }
+  .app-link {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg text-sm font-medium text-muted-foreground transition-colors hover:text-foreground;
+    min-block-size: 44px;
+  }
+  .app-field {
+    @apply w-full min-w-0 rounded-lg border border-input bg-background/70 px-3 py-2 text-sm transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50;
+    @media (pointer: coarse) {
+      font-size: 1rem;
+    }
   }
 }
+
+@media (pointer: coarse) {
+  :where(.app-action, [role="menuitem"], .app-field, summary) { min-block-size: 44px; }
+  :where(.app-action, [role="menuitem"]) { min-inline-size: 44px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .notification-card-surface { transition: none !important; }
+  .app-action, .app-link, .app-field { transition: none; }
 }

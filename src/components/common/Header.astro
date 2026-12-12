@@ -4,6 +4,7 @@ import { getSession } from '@/lib/auth';
 
 import { PushTokenService } from '@/services/pushTokenService';
 
+import PwaGuidance from '@/components/mobile/PwaGuidance.vue';
 import TopUser from '../user/TopUser.vue';
 import TopUserServer from '../user/TopUserServer.astro';
 
@@ -19,14 +20,24 @@ const allowedEmails = import.meta.env.ALLOWED_EMAILS?.split(',').map((email: str
 const isAllowedUser = session?.user?.email && allowedEmails.includes(session.user.email);
 ---
 
-<header class="app-navbar bg-card/85 border border-border/80 rounded-xl mt-4 mb-4 h-16 flex items-center backdrop-blur-sm" transition:persist>
-  <div class="container mx-auto px-5 sm:px-6 flex items-center justify-between h-full">
-    <div class="flex items-center">
-      <a href="/" aria-label="AlphaPush home" class="flex items-center gap-3 rounded-lg text-[17px] font-semibold tracking-tight text-foreground">
-        <img src="/icons/favicon.png" alt="" class="h-8 w-8 rounded-lg border border-white/15 bg-secondary p-1 shadow-sm" />
-        <span>AlphaPush</span>
+<header class="mb-6 flex min-h-18 items-center justify-between gap-2 border-b border-border sm:mb-8 sm:min-h-20">
+  <a href="/" aria-label="AlphaPush home" class="inline-flex min-h-11 items-center gap-2.5 rounded-lg text-[17px] font-semibold tracking-tight">
+    <img src="/icons/favicon.png?v=2" alt="" width="34" height="34" class="brand-icon" />
+    AlphaPush
+  </a>
+  <nav aria-label="Main" class="flex items-center gap-1 sm:gap-5">
+    <PwaGuidance compact client:load />
+    {Astro.url.pathname === '/sender' ? (
+      <a href="/" class="app-link min-w-11" aria-label="Inbox" title="Inbox">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 13 6 4h12l3 9v7H3zM3 13h5l2 3h4l2-3h5"/></svg>
+        <span class="hidden sm:inline">Inbox</span>
       </a>
-    </div>
+    ) : (
+      <a href="/sender" class="app-link min-w-11" aria-label="Send notification" title="Send notification">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 18-7-7 18-3-8-8-3Zm8 3L21 3"/></svg>
+        <span class="hidden sm:inline">Send</span>
+      </a>
+    )}
     {
       isAllowedUser ? (
         <>
@@ -43,5 +54,5 @@ const isAllowedUser = session?.user?.email && allowedEmails.includes(session.use
         </>
       ) : null
     }
-  </div>
+  </nav>
 </header>

@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
+import { ChevronDown, Eye, EyeOff, LoaderCircle, Send, SlidersHorizontal } from '@lucide/vue';
 import { Checkbox } from '@/components/ui/checkbox';
 import { getPushDeliveryWarning, hasConfirmedPushDelivery, type PushApiResponse } from '@/utils/pushResponse';
 
@@ -41,6 +42,7 @@ const { toast } = useToast();
 
 // Form state
 const pushToken = ref(props.initialPushToken || '');
+const showToken = ref(false);
 const title = ref('');
 const body = ref('');
 const group = ref('');
@@ -69,6 +71,7 @@ onUnmounted(() => {
 
 // Clear form function
 function clearForm() {
+  showToken.value = false;
   title.value = '';
   body.value = '';
   group.value = '';
@@ -77,8 +80,8 @@ function clearForm() {
   icon.value = '';
 
   toast({
-    title: 'Form Cleared',
-    description: 'All input fields have been cleared',
+    title: 'Message cleared',
+    description: 'Your push token is unchanged.',
   });
 }
 
@@ -188,69 +191,90 @@ async function sendNotification() {
 </script>
 
 <template>
-  <div class="w-full mx-auto">
-    <Card class="w-full mx-auto">
-      <CardHeader>
-        <CardTitle>Send Notification</CardTitle>
-        <CardDescription> Fill out the form below to send a push notification </CardDescription>
-      </CardHeader>
-
-      <CardContent>
-        <form id="notification-sender" @submit.prevent="sendNotification" class="space-y-6">
-          <div>
-            <Label for="push-token">Push Token</Label>
-            <Input id="push-token" v-model="pushToken" placeholder="Enter push token" required />
+  <h1 class="page-title mb-5">Send notification</h1>
+  <Card>
+    <form id="notification-sender" @submit.prevent="sendNotification">
+      <div class="space-y-5 p-4 sm:p-6">
+        <div class="grid gap-2">
+          <Label for="push-token">Push token</Label>
+          <div class="relative">
+            <Input
+              id="push-token"
+              v-model="pushToken"
+              :type="showToken ? 'text' : 'password'"
+              autocomplete="off"
+              autocapitalize="none"
+              :spellcheck="false"
+              placeholder="Enter a recipient’s token"
+              class="pr-12"
+              required
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              class="absolute inset-y-0 right-0 h-full text-muted-foreground"
+              :aria-label="showToken ? 'Hide push token' : 'Show push token'"
+              @click="showToken = !showToken"
+            >
+              <component :is="showToken ? EyeOff : Eye" aria-hidden="true" />
+            </Button>
           </div>
+          <p v-if="!props.session" class="text-xs leading-5 text-muted-foreground">
+            <a href="/" class="text-foreground underline underline-offset-2">Sign in</a> to use your own token.
+          </p>
+        </div>
+        <div class="grid gap-2">
+          <Label for="title">Title <span class="ml-1 text-xs font-normal text-muted-foreground">Optional</span></Label>
+          <Input id="title" v-model="title" placeholder="Notification title" />
+        </div>
+        <div class="grid gap-2">
+          <Label for="body">Message</Label>
+          <Textarea id="body" v-model="body" placeholder="Write your notification…" rows="5" required />
+        </div>
+      </div>
 
-          <div>
-            <Label for="title">Title (Optional)</Label>
-            <Input id="title" v-model="title" placeholder="Notification title" />
+      <details class="group border-y px-4 sm:px-6">
+        <summary class="flex min-h-13 list-none items-center gap-2 rounded-sm text-sm font-medium [&::-webkit-details-marker]:hidden">
+          <SlidersHorizontal class="size-4 text-muted-foreground" aria-hidden="true" />
+          Delivery options
+          <span class="hidden text-xs font-normal text-muted-foreground sm:inline">Group, category and URLs</span>
+          <ChevronDown class="ml-auto size-4 text-muted-foreground group-open:rotate-180" aria-hidden="true" />
+        </summary>
+        <div class="grid gap-4 pt-1 pb-6 sm:grid-cols-2">
+          <div class="grid gap-2">
+            <Label for="group">Group</Label>
+            <Input id="group" v-model="group" placeholder="Group name" />
           </div>
-
-          <div>
-            <Label for="body">Body (Required)</Label>
-            <Textarea id="body" v-model="body" placeholder="Notification content" required />
+          <div class="grid gap-2">
+            <Label for="category">Category</Label>
+            <Input id="category" v-model="category" placeholder="Category name" />
           </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <Label for="group">Group</Label>
-              <Input id="group" v-model="group" placeholder="Notification group" />
-            </div>
-
-            <div>
-              <Label for="category">Category</Label>
-              <Input id="category" v-model="category" placeholder="Notification category" />
-            </div>
+          <div class="grid gap-2 sm:col-span-2">
+            <Label for="url">Open on tap</Label>
+            <Input id="url" v-model="url" type="url" placeholder="https://example.com" />
           </div>
-
-          <div>
-            <Label for="url">URL (Optional)</Label>
-            <Input id="url" v-model="url" type="url" placeholder="URL to open when notification is tapped" />
+          <div class="grid gap-2 sm:col-span-2">
+            <Label for="icon">Icon URL</Label>
+            <Input id="icon" v-model="icon" type="url" placeholder="https://example.com/icon.png" />
           </div>
+        </div>
+      </details>
 
-          <div>
-            <Label for="icon">Icon URL (Optional)</Label>
-            <Input id="icon" v-model="icon" type="url" placeholder="URL to an icon image" />
-          </div>
-
-          <div class="flex items-center space-x-2">
-            <Checkbox id="preserve-inputs" v-model:checked="preserveInputs" />
-            <Label for="preserve-inputs" class="cursor-pointer">Preserve inputs after sending</Label>
-          </div>
-        </form>
-      </CardContent>
-
-      <CardFooter class="flex justify-between gap-4">
-        <Button variant="outline" @click="clearForm" type="button" class="shrink-0"> Clear Form </Button>
-        <Button type="submit" form="notification-sender" :disabled="isSubmitting" class="min-w-0 flex-1">
-          {{ isSubmitting ? 'Sending...' : 'Send Notification' }}
-        </Button>
-      </CardFooter>
-    </Card>
-
-    <div v-if="!props.session" class="mt-8 text-center text-gray-500">
-      <p>Sign in to use your own push token automatically.</p>
-    </div>
-  </div>
+      <div class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:px-6 sm:py-5">
+        <div class="mr-auto flex items-center gap-2">
+          <Checkbox id="preserve-inputs" v-model="preserveInputs" />
+          <Label for="preserve-inputs" class="flex min-h-11 cursor-pointer items-center text-[13px] font-normal">Keep message after sending</Label>
+        </div>
+        <div class="flex items-center gap-2">
+          <Button variant="ghost" @click="clearForm" type="button" :disabled="isSubmitting">Clear</Button>
+          <Button type="submit" :disabled="isSubmitting" class="min-w-28 flex-1">
+            <LoaderCircle v-if="isSubmitting" class="motion-safe:animate-spin" aria-hidden="true" />
+            <Send v-else aria-hidden="true" />
+            {{ isSubmitting ? 'Sending…' : 'Send' }}
+          </Button>
+        </div>
+      </div>
+    </form>
+  </Card>
 </template>

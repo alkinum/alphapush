@@ -2,15 +2,11 @@
 import { ref, onMounted } from 'vue';
 import { Button } from '@/components/ui/button';
 
+defineProps<{ welcome: boolean }>();
 const isVisible = ref(false);
 
 onMounted(() => {
-  const hasAcceptedCookies = localStorage.getItem('cookiesAccepted');
-  if (!hasAcceptedCookies) {
-    setTimeout(() => {
-      isVisible.value = true;
-    }, 500);
-  }
+  isVisible.value = !localStorage.getItem('cookiesAccepted');
 });
 
 const acceptCookies = () => {
@@ -20,27 +16,23 @@ const acceptCookies = () => {
 </script>
 
 <template>
-  <Transition name="slide-up">
-    <div v-if="isVisible" class="fixed bottom-0 left-0 right-0 z-50 border-t border-border/60 bg-background/80 px-4 py-4 shadow-lg backdrop-blur-xl">
-      <div class="mx-auto flex max-w-[720px] flex-col items-center justify-between gap-3 sm:flex-row">
-        <p class="text-xs leading-relaxed text-muted-foreground sm:mr-4">
-          We use cookies and device information to improve your experience. By continuing to use our site, you agree to
-          our
-          <a href="/privacy-policy" class="text-primary hover:underline">Privacy Policy</a>.
-        </p>
-        <Button class="w-full shrink-0 sm:w-auto" @click="acceptCookies" variant="outline" size="sm">Accept</Button>
-      </div>
+  <footer v-if="welcome || isVisible" class="privacy" :class="{ 'sticky bottom-0 z-10': !welcome }">
+    <div v-if="isVisible" class="app-surface mx-auto flex max-w-2xl items-center gap-3 rounded-xl border bg-card px-4 py-3 sm:gap-5">
+      <p class="text-xs leading-relaxed text-muted-foreground">
+        We use cookies and device information to improve your experience. By continuing, you agree to our
+        <a href="/privacy-policy" class="text-foreground underline underline-offset-2">Privacy Policy</a>.
+      </p>
+      <Button class="shrink-0" @click="acceptCookies" variant="secondary" size="sm">Accept</Button>
     </div>
-  </Transition>
+    <a v-else href="/privacy-policy" class="app-link text-xs">Privacy Policy</a>
+  </footer>
 </template>
 
 <style scoped>
-.slide-up-enter-active,
-.slide-up-leave-active {
-  transition: transform 0.3s ease-out;
+.privacy {
+  display: grid;
+  justify-items: center;
+  padding: 1rem 1rem max(1.25rem, env(safe-area-inset-bottom));
 }
-.slide-up-enter-from,
-.slide-up-leave-to {
-  transform: translateY(100%);
-}
+.privacy.sticky { padding-inline: 0; }
 </style>

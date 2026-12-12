@@ -27,6 +27,6 @@ const sessionForComponent = session?.user?.email
   : null;
 ---
 
-<Page>
+<Page title="Send notification">
   <NotificationSender client:load session={sessionForComponent} initialPushToken={pushToken} />
 </Page>

@@ -19,12 +19,12 @@ import yaml from 'highlight.js/lib/languages/yaml';
 import { marked } from 'marked';
 import { sanitizeNotificationHtml } from '@/utils/notificationHtml';
 import { useSwipe } from '@vueuse/core';
-import { Icon } from '@iconify/vue';
+import { Square, SquareCheck, Trash2 } from '@lucide/vue';
 import { decrypt } from '@alkinum/alphapush-encryption';
 import { getMasterKey } from '@/utils/encryption';
 import { userPreferenceManager } from '@/services/userPreferenceService';
 
-import { Card, CardHeader, CardTitle, CardContent, CardFooter } from '@/components/ui/card';
+import { Card, CardHeader, CardContent, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import type { Notification } from '@/types/notification';
@@ -450,7 +450,7 @@ const handleCancelDelete = () => {
 <template>
   <div v-if="isLoading" class="mb-3 w-full">
     <Card class="shadow-sm">
-      <CardHeader class="px-5 pb-2 pt-5">
+      <CardHeader class="px-4 pb-0 pt-4 sm:px-5 sm:pt-5">
         <div class="flex items-center gap-3">
           <div class="flex-shrink-0">
             <Skeleton class="w-6 h-6 rounded-sm" />
@@ -474,7 +474,7 @@ const handleCancelDelete = () => {
         <div
           ref="cardRef"
           :id="`notification-${props.notification.id}`"
-          class="notification-card mb-3 w-full"
+          class="notification-card w-full rounded-xl"
           :class="{
             'highlight-effect': props.notification.highlight,
             swiped: isSwiped,
@@ -491,129 +491,130 @@ const handleCancelDelete = () => {
           @pointerleave="handlePointerEnd"
           @pointercancel="handlePointerEnd"
         >
-      <Card class="notification-card-surface overflow-hidden rounded-xl shadow-sm">
-        <CardHeader class="px-5 pb-2 pt-5">
-          <div class="flex items-center gap-3">
-            <Transition name="selection-checkbox">
-              <div v-if="props.selectionMode" class="flex-shrink-0" @click.stop>
-                <Checkbox
-                  :checked="props.selected"
-                  aria-label="Select notification"
-                  class="h-5 w-5 rounded border-border"
-                  @update:checked="handleSelectionCheckboxChange"
-                />
-              </div>
-            </Transition>
-            <div v-if="showIcons && props.notification.iconUrl" class="flex-shrink-0">
-              <img
-                :src="props.notification.iconUrl"
-                alt="Notification icon"
-                class="h-8 w-8 rounded-md border border-border bg-muted/30 object-contain p-1"
-                onerror="this.style.display='none'"
-              />
-            </div>
-            <div class="min-w-0 flex-grow">
-              <div class="flex items-start justify-between gap-3">
-                <div class="flex min-w-0 items-center gap-2">
-                  <span
-                    v-if="isUnread"
-                    class="h-2 w-2 flex-shrink-0 rounded-full bg-[hsl(var(--highlight))]"
-                    aria-label="Unread notification"
-                  ></span>
-                  <CardTitle class="truncate text-base leading-5">{{ displayTitle }}</CardTitle>
+          <Card class="notification-card-surface overflow-hidden">
+            <CardHeader class="px-4 pb-0 pt-4 sm:px-5 sm:pt-5">
+              <div class="flex items-center gap-3">
+                <Transition name="selection-checkbox">
+                  <div v-if="props.selectionMode" class="flex-shrink-0" @click.stop>
+                    <Checkbox
+                      :model-value="props.selected"
+                      :aria-label="`Select ${displayTitle}`"
+                      class="size-5 rounded border-input"
+                      @update:model-value="handleSelectionCheckboxChange"
+                    />
+                  </div>
+                </Transition>
+                <div v-if="showIcons && props.notification.iconUrl" class="flex-shrink-0">
+                  <img
+                    :src="props.notification.iconUrl"
+                    alt=""
+                    class="size-8 rounded-lg object-contain"
+                    onerror="this.style.display='none'"
+                  />
                 </div>
-                <time
-                  v-if="formattedTime"
-                  :datetime="notificationDateTime"
-                  class="hidden shrink-0 text-xs text-muted-foreground sm:block"
-                >
-                  {{ formattedTime }}
-                </time>
+                <div class="min-w-0 flex-grow">
+                  <div class="flex items-start justify-between gap-3">
+                    <div class="flex min-w-0 items-center gap-2">
+                      <span
+                        v-if="isUnread"
+                        class="h-2 w-2 flex-shrink-0 rounded-full bg-[hsl(var(--highlight))]"
+                        role="img" aria-label="Unread notification"
+                      ></span>
+                      <h2 class="font-semibold tracking-tight line-clamp-2 text-[15px] leading-5 [overflow-wrap:anywhere]">{{ displayTitle }}</h2>
+                    </div>
+                    <time
+                      v-if="formattedTime"
+                      :datetime="notificationDateTime"
+                      class="hidden shrink-0 text-xs text-muted-foreground sm:block"
+                    >
+                      {{ formattedTime }}
+                    </time>
+                  </div>
+                  <p v-if="hasSubtitle" class="mt-1 text-sm [overflow-wrap:anywhere] text-muted-foreground">
+                    {{ props.notification.subtitle }}
+                  </p>
+                  <div v-if="metadataLabel || formattedTime" class="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" :class="{ 'sm:hidden': !metadataLabel }">
+                    <span v-if="metadataLabel" class="truncate">{{ metadataLabel }}</span>
+                    <time v-if="formattedTime" :datetime="notificationDateTime" class="sm:hidden">
+                      {{ formattedTime }}
+                    </time>
+                  </div>
+                </div>
               </div>
-              <p v-if="hasSubtitle" class="mt-1 truncate text-sm text-muted-foreground">
-                {{ props.notification.subtitle }}
-              </p>
-              <div v-if="metadataLabel || formattedTime" class="mt-1.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                <span v-if="metadataLabel" class="truncate">{{ metadataLabel }}</span>
-                <span v-if="metadataLabel && formattedTime" class="sm:hidden">·</span>
-                <time v-if="formattedTime" :datetime="notificationDateTime" class="shrink-0 sm:hidden">
-                  {{ formattedTime }}
-                </time>
+            </CardHeader>
+            <CardContent class="relative px-4 pt-3 sm:px-5" :class="hasOverflow && !isApprovalProcess ? 'pb-14' : 'pb-4 sm:pb-5'">
+              <template v-if="renderedContent === null && props.notification.type === 'encrypted'">
+                <div class="space-y-1">
+                  <Skeleton
+                    v-for="(line, index) in skeletonLines"
+                    :key="index"
+                    :style="{ height: `${LINE_HEIGHT}px` }"
+                    :class="[`w-[${line.width}]`]"
+                  />
+                </div>
+              </template>
+              <div
+                v-else
+                ref="content"
+                class="markdown-content"
+                :class="{ 'max-h-[314px] overflow-hidden': !isExpanded && !isApprovalProcess }"
+                v-html="renderedContent"
+              ></div>
+              <div
+                v-if="hasOverflow && !isExpanded && !isApprovalProcess"
+                class="absolute bottom-0 left-0 right-0 h-36 bg-gradient-to-t from-20% from-card to-transparent pointer-events-none fade-out"
+              ></div>
+              <Button
+                v-if="hasOverflow && !isApprovalProcess"
+                variant="ghost"
+                size="sm"
+                :aria-expanded="isExpanded"
+                class="absolute bottom-2 left-1/2 transform -translate-x-1/2 view-all-btn"
+                @click.stop="toggleContent"
+              >
+                {{ isExpanded ? 'Show Less' : 'View All' }}
+              </Button>
+            </CardContent>
+            <CardFooter v-if="isApprovalProcess" class="border-t px-5 py-4">
+              <div v-if="showApprovalButtons" class="flex w-full justify-end gap-2">
+                <Button @click="handleReject" :disabled="isSubmittingApproval" variant="outline" class="flex-1 sm:flex-none">Reject</Button>
+                <Button @click="handleApprove" :disabled="isSubmittingApproval" class="flex-1 sm:flex-none">Approve</Button>
               </div>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent class="relative px-5 pb-5 pt-3" :class="{ 'pb-12': hasOverflow && !isApprovalProcess }">
-          <template v-if="renderedContent === null && props.notification.type === 'encrypted'">
-            <div class="space-y-1">
-              <Skeleton
-                v-for="(line, index) in skeletonLines"
-                :key="index"
-                :style="{ height: `${LINE_HEIGHT}px` }"
-                :class="[`w-[${line.width}]`]"
-              />
-            </div>
-          </template>
-          <div
-            v-else
-            ref="content"
-            class="markdown-content"
-            :class="{ 'max-h-[314px] overflow-hidden': !isExpanded && !isApprovalProcess }"
-            v-html="renderedContent"
-          ></div>
-          <div
-            v-if="hasOverflow && !isExpanded && !isApprovalProcess"
-            class="absolute bottom-0 left-0 right-0 h-36 bg-gradient-to-t from-20% from-card to-transparent pointer-events-none fade-out"
-          ></div>
-          <Button
-            v-if="hasOverflow && !isApprovalProcess"
-            variant="ghost"
-            size="sm"
-            class="absolute bottom-2 left-1/2 transform -translate-x-1/2 view-all-btn"
-            @click.stop="toggleContent"
-          >
-            {{ isExpanded ? 'Show Less' : 'View All' }}
-          </Button>
-        </CardContent>
-        <CardFooter v-if="isApprovalProcess" class="border-t px-5 py-4">
-          <div v-if="showApprovalButtons" class="flex justify-end w-full gap-4">
-            <Button @click="handleReject" :disabled="isSubmittingApproval" variant="destructive" class="flex-1">Reject</Button>
-            <Button @click="handleApprove" :disabled="isSubmittingApproval" variant="secondary" class="flex-1">Approve</Button>
-          </div>
-          <div v-else class="flex justify-end items-center w-full">
-            <Button size="sm" disabled class="w-full">
-              {{ approvalState ? approvalState.charAt(0).toUpperCase() + approvalState.slice(1) : 'Unknown State' }}
-            </Button>
-          </div>
-        </CardFooter>
-      </Card>
+              <div v-else class="flex justify-end items-center w-full">
+                <Button size="sm" disabled class="w-full">
+                  {{ approvalState ? approvalState.charAt(0).toUpperCase() + approvalState.slice(1) : 'Unknown State' }}
+                </Button>
+              </div>
+            </CardFooter>
+          </Card>
         </div>
 
-    <Button
-      v-if="isMobile"
-      variant="destructive"
-      size="icon"
-      aria-label="Delete notification"
-      class="absolute right-0 top-1/2 transform -translate-y-1/2 delete-btn"
-      :style="{ opacity: isSwiped ? 1 : 0, pointerEvents: isSwiped ? 'auto' : 'none' }"
-      :class="{ 'fade-out': props.notification.isDeleting }"
-      @click.stop="showDeleteDialog = true"
-    >
-      <Icon icon="mdi:delete" class="w-5 h-5" />
-    </Button>
+        <Button
+          v-if="isMobile"
+          :disabled="!isSwiped"
+          variant="destructive"
+          size="icon"
+          aria-label="Delete notification"
+          class="absolute right-0 top-1/2 transform -translate-y-1/2 delete-btn"
+          :style="{ opacity: isSwiped ? 1 : 0, pointerEvents: isSwiped ? 'auto' : 'none' }"
+          :class="{ 'fade-out': props.notification.isDeleting }"
+          @click.stop="showDeleteDialog = true"
+        >
+          <Trash2 aria-hidden="true" class="w-5 h-5" />
+        </Button>
       </div>
     </ContextMenuTrigger>
     <ContextMenuContent v-if="!isMobile">
       <ContextMenuItem v-if="props.selectionEnabled" @select="handleSelectFromContextMenu">
         {{ props.selected ? 'Deselect' : 'Select' }}
         <ContextMenuShortcut>
-          <Icon :icon="props.selected ? 'mdi:checkbox-blank-outline' : 'mdi:checkbox-marked-outline'" class="w-4 h-4" />
+          <component :is="props.selected ? Square : SquareCheck" aria-hidden="true" class="w-4 h-4" />
         </ContextMenuShortcut>
       </ContextMenuItem>
       <ContextMenuItem @select="showDeleteDialog = true">
         Delete
         <ContextMenuShortcut>
-          <Icon icon="mdi:delete" class="w-4 h-4" />
+          <Trash2 aria-hidden="true" class="w-4 h-4" />
         </ContextMenuShortcut>
       </ContextMenuItem>
     </ContextMenuContent>
@@ -632,20 +633,9 @@ const handleCancelDelete = () => {
 @reference "../../styles/globals.css";
 
 .markdown-content {
-  font-family:
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    Oxygen,
-    Ubuntu,
-    Cantarell,
-    'Open Sans',
-    'Helvetica Neue',
-    sans-serif;
-  line-height: 1.5;
-  color: hsl(var(--foreground));
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: hsl(var(--foreground) / 0.86);
   font-size: 0.875rem;
 }
 
@@ -692,8 +682,9 @@ const handleCancelDelete = () => {
 }
 
 .markdown-content a {
-  color: hsl(var(--primary));
-  text-decoration: none;
+  color: hsl(var(--highlight));
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .markdown-content a:hover {
@@ -720,8 +711,14 @@ const handleCancelDelete = () => {
 .markdown-content .code-block {
   margin-bottom: 1em;
   border-radius: 6px;
-  overflow: hidden;
+  overflow-x: auto;
 }
+
+.markdown-content > :first-child { margin-top: 0; }
+.markdown-content > :last-child { margin-bottom: 0; }
+.markdown-content table { display: block; overflow-x: auto; }
+.markdown-content ul { list-style: disc; }
+.markdown-content ol { list-style: decimal; }
 
 .highlight-effect {
   animation: highlight-pulse 3s ease-in-out;
@@ -730,26 +727,30 @@ const handleCancelDelete = () => {
 @keyframes highlight-pulse {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(var(--primary), 0);
+    box-shadow: 0 0 0 0 hsl(var(--highlight) / 0);
   }
   20% {
-    box-shadow: 0 0 0 8px rgba(var(--primary), 0.3);
+    box-shadow: 0 0 0 8px hsl(var(--highlight) / 0.3);
   }
   40% {
-    box-shadow: 0 0 0 4px rgba(var(--primary), 0.2);
+    box-shadow: 0 0 0 4px hsl(var(--highlight) / 0.2);
   }
   60% {
-    box-shadow: 0 0 0 8px rgba(var(--primary), 0.3);
+    box-shadow: 0 0 0 8px hsl(var(--highlight) / 0.3);
   }
   80% {
-    box-shadow: 0 0 0 4px rgba(var(--primary), 0.2);
+    box-shadow: 0 0 0 4px hsl(var(--highlight) / 0.2);
   }
+}
+
+/* Measure the initial page before a scroll or a filter change can move its actions. */
+#notification-list > :nth-child(n + 11) .notification-card {
+  contain-intrinsic-size: auto 160px;
+  content-visibility: auto;
 }
 
 .notification-card {
   contain: layout paint style;
-  contain-intrinsic-size: auto 220px;
-  content-visibility: auto;
   position: relative;
   transition:
     box-shadow 0.2s ease,
@@ -766,7 +767,7 @@ const handleCancelDelete = () => {
 
 @media (hover: hover) and (pointer: fine) {
   .notification-card:not(.swiped):not(.deleting):hover {
-    box-shadow: 0 8px 24px hsl(228 30% 2% / 0.22);
+    box-shadow: 0 8px 24px hsl(var(--shadow));
     transform: translateY(-1px);
   }
 
@@ -780,7 +781,7 @@ const handleCancelDelete = () => {
 }
 
 .notification-card.selected > .notification-card-surface {
-  background-color: hsl(var(--accent) / 0.35);
+  background-color: hsl(var(--muted));
   border-color: hsl(var(--primary));
   box-shadow: 0 0 0 1px hsl(var(--primary) / 0.4);
 }
@@ -829,7 +830,7 @@ const handleCancelDelete = () => {
   animation: slide-in 0.5s ease-out;
 }
 
-.notification-card.unread-notification > .notification-card-surface {
+.notification-card.unread-notification:not(.selected) > .notification-card-surface {
   border-color: hsl(var(--highlight) / 0.25);
 }
 

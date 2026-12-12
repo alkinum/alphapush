@@ -3,6 +3,8 @@ import { env } from 'cloudflare:workers';
 import { getSession } from '@/lib/auth';
 
 import CookiePrivacyBanner from '@/components/common/CookiePrivacyBanner.vue';
+import Login from '@/components/user/Login.vue';
+import WelcomeWaves from '@/components/common/WelcomeWaves.astro';
 import Page from '@/components/common/Page.astro';
 import NotificationList from '@/components/notification/NotificationList.vue';
 import { getDb } from '@/db';
@@ -80,18 +82,27 @@ const userAgent = Astro.request.headers.get('user-agent') || '';
 const isMobile = /Mobile|Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(userAgent);
 ---
 
-<Page>
-  <NotificationList
-    client:load
-    session={sessionForComponent}
-    initialNotifications={initialNotifications}
-    initialTotalPages={totalPages}
-    initialGroups={initialGroups}
-    initialCategories={initialCategories}
-    categoriesByGroup={categoriesByGroup}
-    enablePullToRefresh={isMobile}
-  />
-  <CookiePrivacyBanner client:load />
+<Page welcome={!sessionForComponent} title={sessionForComponent ? 'Inbox' : undefined}>
+  {sessionForComponent ? (
+    <NotificationList
+      client:load
+      session={sessionForComponent}
+      initialNotifications={initialNotifications}
+      initialTotalPages={totalPages}
+      initialGroups={initialGroups}
+      initialCategories={initialCategories}
+      categoriesByGroup={categoriesByGroup}
+      enablePullToRefresh={isMobile}
+    />
+  ) : (
+    <>
+      <WelcomeWaves />
+      <Login client:load />
+    </>
+  )}
+  <Fragment slot="footer">
+    <CookiePrivacyBanner client:load welcome={!sessionForComponent} />
+  </Fragment>
 </Page>
 
 
@@ -104,6 +115,22 @@ const isMobile = /Mobile|Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini
     margin: 0;
     padding: 0;
     overflow-x: hidden;
+  }
+
+  .welcome-layout {
+    position: relative;
+    display: grid;
+    isolation: isolate;
+    min-height: 100dvh;
+    grid-template-rows: 1fr auto;
+    overflow: clip;
+    background: radial-gradient(ellipse 60% 54% at 50% 35%, hsl(218 20% 65% / 0.14), transparent);
+  }
+
+  .welcome-layout main {
+    display: grid;
+    place-items: center;
+    padding: 3rem 1rem 1.5rem;
   }
 
   /* Mobile optimizations */

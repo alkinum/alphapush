@@ -55,7 +55,7 @@ onUnmounted(() => {
       },
     }"
     v-bind="delegatedProps"
-    :theme="props.theme ?? 'dark'"
+    :theme="props.theme ?? 'system'"
   >
     <template #success-icon>
       <CircleCheckIcon class="size-4" />

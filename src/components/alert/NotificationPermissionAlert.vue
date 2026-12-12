@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
-import { Icon } from '@iconify/vue';
-import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
+import { BellRing, LoaderCircle, RefreshCw } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/sonner/use-toast';
 import { getUserFingerprint, hasActiveWebPushSubscription, repairPushSubscription } from '@/modules/pushSubscription';
@@ -173,38 +172,22 @@ function handleOnline() {
 </script>
 
 <template>
-  <Alert v-if="alertMode === 'permission'" class="mb-4" variant="warning">
-    <AlertTitle>Notification Permission Required</AlertTitle>
-    <AlertDescription class="mb-2">
-      {{
-        isIOS
-          ? 'To ensure the app works properly, we need your notification permission.'
-          : 'We need your notification permission to send important updates.'
-      }}
-    </AlertDescription>
-    <Button class="font-bold w-full" @click="requestPermission" variant="outline" size="sm">
-      <Icon icon="mdi:bell-ring" class="h-4 w-4 mr-2" />
-      Request Permission
+  <aside v-if="alertMode" class="mb-6 flex flex-wrap items-center gap-3 rounded-xl border bg-card p-4">
+    <div class="flex flex-1 items-start gap-3">
+      <BellRing class="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <div class="min-w-40">
+        <p class="text-sm font-semibold">{{ alertMode === 'permission' ? 'Enable notifications' : 'Reconnect this device' }}</p>
+        <p class="mt-1 text-[13px] leading-5 text-muted-foreground">
+          {{ alertMode === 'permission' ? 'Get alerts even when your inbox is closed.' : repairDescription }}
+        </p>
+      </div>
+    </div>
+    <Button v-if="alertMode === 'permission'" class="w-full sm:w-auto" size="sm" @click="requestPermission">
+      Allow notifications
     </Button>
-  </Alert>
-  <Alert v-else-if="alertMode === 'repair'" class="mb-4" variant="warning">
-    <AlertTitle>Notification Subscription Needs Repair</AlertTitle>
-    <AlertDescription class="mb-2">
-      {{ repairDescription }}
-    </AlertDescription>
-    <Button
-      class="font-bold w-full"
-      @click="repairNotifications"
-      variant="outline"
-      size="sm"
-      :disabled="isCheckingHealth || isRepairing"
-    >
-      <Icon
-        :icon="isRepairing ? 'mdi:loading' : 'mdi:refresh'"
-        class="h-4 w-4 mr-2"
-        :class="{ 'animate-spin': isRepairing }"
-      />
-      {{ isRepairing ? 'Repairing...' : 'Repair Notifications' }}
+    <Button v-else class="w-full sm:w-auto" @click="repairNotifications" size="sm" :disabled="isCheckingHealth || isRepairing">
+      <component :is="isRepairing ? LoaderCircle : RefreshCw" :class="{ 'motion-safe:animate-spin': isRepairing }" aria-hidden="true" />
+      {{ isRepairing ? 'Repairing…' : 'Repair notifications' }}
     </Button>
-  </Alert>
+  </aside>
 </template>

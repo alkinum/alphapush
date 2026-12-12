@@ -52,36 +52,36 @@ const content = marked(privacyPolicyMarkdown);
 
 <Page title="Privacy Policy" description="Our commitment to protecting your privacy">
   <Card class="max-w-4xl mx-auto">
-    <CardContent class="prose dark:prose-invert max-w-none pt-8 px-8 pb-10">
-      <div set:html={content} class="space-y-8" />
+    <CardContent class="prose p-5 text-[15px] sm:p-8">
+      <div set:html={content} />
     </CardContent>
   </Card>
-  <p class="text-sm text-center mt-8 mb-10 text-gray-600 dark:text-gray-400">Last updated: 2024-08-25</p>
+  <p class="text-sm text-center mt-8 mb-10 text-muted-foreground">Last updated: 2024-08-25</p>
 </Page>
 
 <style is:global>
   @reference "../styles/globals.css";
 
   .prose h1 {
-    @apply text-xl font-bold mb-4 text-primary;
+    @apply text-2xl font-semibold tracking-tight mb-6 text-primary;
   }
   .prose h2 {
-    @apply text-lg font-semibold mt-4 mb-2 text-primary;
+    @apply text-lg font-semibold tracking-tight mt-6 mb-2 text-primary;
   }
   .prose h3 {
-    @apply text-base font-medium my-2;
+    @apply text-base font-medium mt-4 mb-1;
   }
   .prose p {
-    @apply mb-2 leading-relaxed;
+    @apply mb-2 leading-relaxed text-muted-foreground;
   }
   .prose ul {
-    @apply list-disc list-inside mb-2 pl-4;
+    @apply list-disc list-outside mb-2 pl-4;
   }
   .prose ol {
-    @apply list-decimal list-inside mb-2 pl-4;
+    @apply list-decimal list-outside mb-2 pl-4;
   }
   .prose li {
-    @apply mb-2;
+    @apply mb-2 text-muted-foreground;
   }
   .prose a {
     @apply text-blue-600 hover:underline dark:text-blue-400;

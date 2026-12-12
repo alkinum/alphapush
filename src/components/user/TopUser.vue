@@ -1,34 +1,23 @@
 <template>
   <div class="flex items-center" :style="{ display: isVisible ? 'flex' : 'none' }">
     <DropdownMenu>
-      <DropdownMenuTrigger class="flex min-w-0 items-center gap-2 rounded-lg" aria-label="Account settings">
-        <Avatar>
+      <DropdownMenuTrigger class="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg" aria-label="Account settings">
+        <Avatar class="size-9 border border-border font-semibold">
           <AvatarFallback>{{ userInitials }}</AvatarFallback>
         </Avatar>
-        <span class="hidden max-w-[160px] truncate text-sm font-medium sm:block">{{ displayName }}</span>
+        <span class="hidden max-w-[140px] truncate text-sm font-medium sm:block">{{ displayName }}</span>
+        <ChevronDown class="hidden size-4 text-muted-foreground sm:block" aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent>
-        <DropdownMenuItem v-if="localPushToken" @click="copyPushToken">
-          <div class="flex flex-col pr-2 box-border">
-            <span class="text-xs text-muted-foreground">Push Token:</span>
-            <span class="text-xs font-mono truncate max-w-[150px]">{{ localPushToken }}</span>
-          </div>
-          <DropdownMenuShortcut>
-            <Icon icon="mdi:content-copy" class="h-3 w-3" />
-          </DropdownMenuShortcut>
+      <DropdownMenuContent align="end" class="w-52 rounded-xl p-1.5">
+        <DropdownMenuItem v-if="localPushToken" class="min-h-10" @select="copyPushToken">
+          <Copy aria-hidden="true" /> Copy push token
         </DropdownMenuItem>
-        <DropdownMenuSeparator v-if="localPushToken" />
-        <DropdownMenuItem @click="openUserSettings">
-          <span class="text-xs">User Settings</span>
-          <DropdownMenuShortcut>
-            <Icon icon="mdi:cog" class="h-3 w-3" />
-          </DropdownMenuShortcut>
+        <DropdownMenuItem class="min-h-10" @select="openUserSettings">
+          <Settings aria-hidden="true" /> Settings
         </DropdownMenuItem>
-        <DropdownMenuItem @click="handleLogout">
-          <span class="text-xs">Log Out</span>
-          <DropdownMenuShortcut>
-            <Icon icon="mdi:logout" class="h-3 w-3" />
-          </DropdownMenuShortcut>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem class="min-h-10" @select="handleLogout">
+          <LogOut aria-hidden="true" /> Sign out
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -44,10 +33,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
 } from '@/components/ui/dropdown-menu';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import { Icon } from '@iconify/vue';
+import { ChevronDown, Copy, LogOut, Settings } from '@lucide/vue';
 
 import type { UserRole } from '@/auth';
 import { useToast } from '@/components/ui/sonner';

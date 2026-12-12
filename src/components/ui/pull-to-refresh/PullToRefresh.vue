@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
-import { Icon } from '@iconify/vue';
+import { RefreshCw } from '@lucide/vue';
 
 export interface PullToRefreshOptions {
   pullThreshold?: number;
@@ -311,8 +311,8 @@ onUnmounted(() => {
             class="ptr-spinner"
             :style="{ transform: isRefreshing ? 'rotate(0deg)' : `rotate(${refreshProgress * 3.6}deg)` }"
           >
-            <Icon
-              icon="mdi:refresh"
+            <RefreshCw
+              aria-hidden="true"
               class="h-6 w-6 text-primary transition-all duration-300"
               :class="{ 'animate-spin': isRefreshing }"
             />
@@ -334,13 +334,10 @@ onUnmounted(() => {
 
 <style>
 .ptr-container {
-  width: 100%;
-  height: 100%;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
+  overflow: clip;
+  overflow-clip-margin: 5px;
   position: relative;
-  touch-action: pan-x pan-y;
+  touch-action: pan-x pan-y pinch-zoom;
 }
 
 .ptr-pull-container {
@@ -360,7 +357,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: hsl(var(--background) / 0.95);
+  pointer-events: none;
   z-index: 10;
   padding-bottom: 16px;
   box-sizing: border-box;

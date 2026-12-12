@@ -13,12 +13,12 @@ const userInitials = (nickname || email.split('@')[0]).slice(0, 2).toUpperCase()
 ---
 
 <div class="flex items-center select-none" id="top-user-server">
-  <div class="flex items-center space-x-2">
+  <div class="flex min-h-11 min-w-11 items-center justify-center gap-2">
     <div
-      class="inline-flex items-center justify-center font-normal text-foreground select-none shrink-0 bg-secondary overflow-hidden h-10 w-10 text-xs rounded-full"
+      class="inline-flex items-center justify-center font-normal text-foreground select-none shrink-0 bg-secondary overflow-hidden size-9 text-xs rounded-full border border-border"
     >
       <span class="text-xs font-medium">{userInitials}</span>
     </div>
-    <span class="hidden max-w-[160px] truncate text-sm font-medium sm:block">{displayName}</span>
+    <span class="hidden max-w-[140px] mr-6 truncate text-sm font-medium sm:block">{displayName}</span>
   </div>
 </div>

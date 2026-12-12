@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Copy, Eye, EyeOff, LoaderCircle, Save, Send } from '@lucide/vue';
 
 import type { UserRole } from '@/auth';
 import { useToast } from '@/components/ui/sonner/use-toast';
@@ -19,7 +19,6 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { cn } from '@/utils/shadcn';
 import { setMasterKey, getMasterKey } from '@/utils/encryption';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
@@ -72,6 +71,7 @@ const userInitials = computed(() => {
 
 const masterKey = ref('');
 const showMasterKey = ref(false);
+const showPushToken = ref(false);
 
 const applyUserPreferences = (preferences: UserPreference) => {
   showNotificationIcons.value = preferences.showNotificationIcons ?? defaultPreferences.showNotificationIcons;
@@ -495,6 +495,7 @@ const saveMasterKey = async () => {
 };
 
 const openSettings = () => {
+  showPushToken.value = showMasterKey.value = showBarkDeviceKey.value = false;
   isOpen.value = true;
 };
 
@@ -503,45 +504,47 @@ defineExpose({ openSettings });
 
 <template>
   <Sheet v-model:open="isOpen">
-    <SheetContent class="flex w-full flex-col sm:max-w-lg">
-      <SheetHeader>
-        <SheetTitle>User Settings</SheetTitle>
-        <SheetDescription>Manage your account, push notification settings, and security.</SheetDescription>
+    <SheetContent class="flex w-full flex-col px-4 pb-0 sm:max-w-lg sm:px-6">
+      <SheetHeader class="pr-10 text-left">
+        <SheetTitle class="text-xl tracking-tight">Settings</SheetTitle>
+        <SheetDescription class="sr-only">Manage your account and notification preferences.</SheetDescription>
       </SheetHeader>
-      <div class="scrollable-content flex-1">
-        <div class="grid gap-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>User Information</CardTitle>
-            </CardHeader>
-            <CardContent :class="cn('pt-0')">
-              <div class="flex items-center justify-between">
-                <div class="flex min-w-0 items-center space-x-4">
-                  <Avatar>
-                    <AvatarFallback>{{ userInitials }}</AvatarFallback>
-                  </Avatar>
-                  <div class="min-w-0">
-                    <p class="break-words text-sm font-medium">{{ displayName }}</p>
-                    <p class="break-all text-xs text-muted-foreground">{{ props.userInfo.email }}</p>
-                  </div>
-                </div>
-                <Badge v-if="props.userInfo.role === 'admin'" variant="secondary" class="text-xs py-1 select-none">
-                  Admin
-                </Badge>
+      <div class="scrollable-content min-h-0 flex-1">
+        <div class="grid grid-cols-1 gap-3 pb-8">
+          <div class="flex items-center justify-between gap-2 pb-2">
+            <div class="flex min-w-0 items-center space-x-3">
+              <Avatar>
+                <AvatarFallback>{{ userInitials }}</AvatarFallback>
+              </Avatar>
+              <div class="min-w-0">
+                <p class="truncate text-sm font-medium">{{ displayName }}</p>
+                <p class="break-all text-xs text-muted-foreground">{{ props.userInfo.email }}</p>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+            <Badge v-if="props.userInfo.role === 'admin'" variant="secondary" class="text-xs py-1 select-none">
+              Admin
+            </Badge>
+          </div>
 
           <Card>
-            <CardHeader>
-              <CardTitle>Push Token</CardTitle>
+            <CardHeader class="p-4 pb-3 sm:px-5">
+              <CardTitle class="text-[15px] leading-5">Push token</CardTitle>
             </CardHeader>
-            <CardContent :class="cn('pt-0')">
+            <CardContent class="p-4 pt-0 sm:px-5">
               <div class="flex items-center space-x-2">
-                <div class="flex-grow p-2 bg-secondary rounded-md">
-                  <p v-if="pushToken" class="text-xs font-mono break-all">{{ pushToken }}</p>
+                <div class="min-w-0 flex-1 rounded-lg bg-muted p-2.5">
+                  <p v-if="pushToken" class="text-xs font-mono break-all">{{ showPushToken ? pushToken : '••••••••' }}</p>
                   <p v-else class="text-xs text-muted-foreground italic">No push token available</p>
                 </div>
+                <Button
+                  v-if="pushToken"
+                  variant="ghost"
+                  size="icon"
+                  :aria-label="showPushToken ? 'Hide push token' : 'Show push token'"
+                  @click="showPushToken = !showPushToken"
+                >
+                  <component :is="showPushToken ? EyeOff : Eye" aria-hidden="true" />
+                </Button>
                 <Button
                   @click="copyPushToken"
                   variant="outline"
@@ -549,7 +552,7 @@ defineExpose({ openSettings });
                   :disabled="!pushToken"
                   aria-label="Copy push token"
                 >
-                  <Icon icon="mdi:content-copy" class="h-4 w-4" />
+                  <Copy aria-hidden="true" class="h-4 w-4" />
                 </Button>
               </div>
               <div class="mt-3 flex w-full">
@@ -560,29 +563,26 @@ defineExpose({ openSettings });
                   :disabled="!pushToken || isSendingTestPush"
                   class="w-full"
                 >
-                  <Icon
-                    :icon="isSendingTestPush ? 'mdi:loading' : 'mdi:send'"
-                    class="h-4 w-4 mr-2"
-                    :class="{ 'animate-spin': isSendingTestPush }"
-                  />
-                  Send Test Notification
+                  <LoaderCircle v-if="isSendingTestPush" class="motion-safe:animate-spin" aria-hidden="true" />
+                  <Send v-else aria-hidden="true" />
+                  Send test notification
                 </Button>
               </div>
             </CardContent>
           </Card>
           <Card>
-            <CardHeader>
-              <CardTitle>End-to-End Encryption Key</CardTitle>
+            <CardHeader class="p-4 pb-3 sm:px-5">
+              <CardTitle class="text-[15px] leading-5">End-to-end encryption</CardTitle>
             </CardHeader>
-            <CardContent :class="cn('pt-0 space-y-4')">
+            <CardContent class="space-y-4 p-4 pt-0 sm:px-5">
               <div class="space-y-2">
-                <Label for="masterKey">Encryption Key</Label>
-                <div class="flex space-x-2">
+                <Label for="masterKey">Encryption key</Label>
+                <div class="flex gap-2 [&_button]:shrink-0">
                   <Input
                     id="masterKey"
                     v-model="masterKey"
                     :type="showMasterKey ? 'text' : 'password'"
-                    placeholder="Enter encryption key"
+                    placeholder="Enter key"
                   />
                   <Button
                     @click="showMasterKey = !showMasterKey"
@@ -590,32 +590,31 @@ defineExpose({ openSettings });
                     size="icon"
                     :aria-label="showMasterKey ? 'Hide encryption key' : 'Show encryption key'"
                   >
-                    <Icon :icon="showMasterKey ? 'mdi:eye' : 'mdi:eye-off'" class="h-4 w-4" />
+                    <component :is="showMasterKey ? EyeOff : Eye" aria-hidden="true" class="h-4 w-4" />
                   </Button>
                   <Button @click="saveMasterKey" variant="outline" size="icon" aria-label="Save encryption key">
-                    <Icon icon="mdi:content-save" class="h-4 w-4" />
+                    <Save aria-hidden="true" class="h-4 w-4" />
                   </Button>
                 </div>
                 <div class="space-y-1">
-                  <p class="text-sm text-muted-foreground">
-                    This key is used for end-to-end encryption in the push service. Make sure it matches the key used by
-                    your push source.
+                  <p class="text-xs leading-5 text-muted-foreground">
+                    Use the same encryption key as your push source.
                   </p>
-                  <p class="text-sm font-medium text-yellow-600 dark:text-yellow-400">
-                    Warning: If the key is incorrect, all encrypted notifications will fail to decrypt.
+                  <p class="text-xs leading-5 text-warning">
+                    An incorrect key prevents messages from being decrypted.
                   </p>
                 </div>
               </div>
             </CardContent>
           </Card>
           <Card>
-            <CardHeader>
-              <CardTitle>UI Preferences</CardTitle>
+            <CardHeader class="p-4 pb-3 sm:px-5">
+              <CardTitle class="text-[15px] leading-5">Appearance</CardTitle>
             </CardHeader>
-            <CardContent :class="cn('pt-0 space-y-4')">
+            <CardContent class="space-y-4 p-4 pt-0 sm:px-5">
               <div class="flex items-center justify-between">
                 <div class="space-y-0.5">
-                  <Label for="notification-icons">Show Notification Icons</Label>
+                  <Label for="notification-icons">Show notification icons</Label>
                   <p class="text-xs text-muted-foreground">Display icons in notifications when available</p>
                 </div>
                 <Switch
@@ -627,13 +626,13 @@ defineExpose({ openSettings });
             </CardContent>
           </Card>
           <Card>
-            <CardHeader>
-              <CardTitle>Delivery Reliability</CardTitle>
+            <CardHeader class="p-4 pb-3 sm:px-5">
+              <CardTitle class="text-[15px] leading-5">Delivery</CardTitle>
             </CardHeader>
-            <CardContent :class="cn('pt-0 space-y-4')">
+            <CardContent class="space-y-4 p-4 pt-0 sm:px-5">
               <div class="flex items-center justify-between gap-4">
                 <div class="space-y-0.5">
-                  <Label for="bark-fallback-enabled">Bark Fallback</Label>
+                  <Label for="bark-fallback-enabled">Bark fallback</Label>
                   <p class="text-xs text-muted-foreground">Forward to Bark when Web Push has no successful delivery</p>
                 </div>
                 <Switch
@@ -644,7 +643,7 @@ defineExpose({ openSettings });
               </div>
 
               <div class="space-y-2">
-                <Label for="bark-server-url">Bark Server</Label>
+                <Label for="bark-server-url">Bark server</Label>
                 <Input
                   id="bark-server-url"
                   v-model="barkServerUrl"
@@ -654,8 +653,8 @@ defineExpose({ openSettings });
               </div>
 
               <div class="space-y-2">
-                <Label for="bark-device-key">Bark Device Key</Label>
-                <div class="flex space-x-2">
+                <Label for="bark-device-key">Bark device key</Label>
+                <div class="flex gap-2 [&_button]:shrink-0">
                   <Input
                     id="bark-device-key"
                     v-model="barkDeviceKey"
@@ -667,17 +666,18 @@ defineExpose({ openSettings });
                     @click="showBarkDeviceKey = !showBarkDeviceKey"
                     variant="outline"
                     size="icon"
+                    class="shrink-0"
                     :disabled="!barkFallbackEnabled"
                     :aria-label="showBarkDeviceKey ? 'Hide Bark device key' : 'Show Bark device key'"
                   >
-                    <Icon :icon="showBarkDeviceKey ? 'mdi:eye' : 'mdi:eye-off'" class="h-4 w-4" />
+                    <component :is="showBarkDeviceKey ? EyeOff : Eye" aria-hidden="true" class="h-4 w-4" />
                   </Button>
                 </div>
               </div>
 
               <div class="flex items-center justify-between gap-4">
                 <div class="space-y-0.5">
-                  <Label for="bark-fallback-always">Always Send to Bark</Label>
+                  <Label for="bark-fallback-always">Always send to Bark</Label>
                   <p class="text-xs text-muted-foreground">Use Bark as a parallel channel for every notification</p>
                 </div>
                 <Switch
@@ -695,20 +695,17 @@ defineExpose({ openSettings });
                 class="w-full"
                 :disabled="isSavingBarkFallback"
               >
-                <Icon
-                  :icon="isSavingBarkFallback ? 'mdi:loading' : 'mdi:content-save'"
-                  class="h-4 w-4 mr-2"
-                  :class="{ 'animate-spin': isSavingBarkFallback }"
-                />
-                Save Bark Fallback
+                <LoaderCircle v-if="isSavingBarkFallback" class="motion-safe:animate-spin" aria-hidden="true" />
+                <Save v-else aria-hidden="true" />
+                Save Bark settings
               </Button>
             </CardContent>
           </Card>
           <Card>
-            <CardHeader>
-              <CardTitle>Danger Zone</CardTitle>
+            <CardHeader class="p-4 pb-3 sm:px-5">
+              <CardTitle class="text-[15px] leading-5">Reset credentials</CardTitle>
             </CardHeader>
-            <CardContent :class="cn('pt-0 space-y-4')">
+            <CardContent class="space-y-4 p-4 pt-0 sm:px-5">
               <div>
                 <h4 class="text-sm font-medium mb-2">Reset VAPID Keys</h4>
                 <div class="flex items-center justify-between">
@@ -753,7 +750,7 @@ defineExpose({ openSettings });
     <DialogContent>
       <DialogHeader>
         <DialogTitle class="mb-4">Warning: Reset VAPID Keys</DialogTitle>
-        <DialogDescription>
+        <DialogDescription as="div">
           <p>Resetting VAPID keys will have the following consequences:</p>
           <ul class="list-disc pl-5 mt-2">
             <li>All existing push subscriptions on other devices will immediately stop working</li>
@@ -774,7 +771,7 @@ defineExpose({ openSettings });
     <DialogContent>
       <DialogHeader>
         <DialogTitle class="mb-4">Warning: Reset Push Token</DialogTitle>
-        <DialogDescription>
+        <DialogDescription as="div">
           <p>Resetting the push token will have the following consequences:</p>
           <ul class="list-disc pl-5 mt-2">
             <li>All existing push subscriptions on this device will immediately become invalid</li>
@@ -796,24 +793,8 @@ defineExpose({ openSettings });
 @reference "../../styles/globals.css";
 
 .scrollable-content {
-  @apply overflow-y-auto pr-6 -mr-6;
+  @apply -mx-4 overflow-y-auto px-4 sm:-mx-6 sm:px-6;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: hsl(var(--muted)) transparent;
-}
-
-.scrollable-content::-webkit-scrollbar {
-  @apply w-2;
-}
-
-.scrollable-content::-webkit-scrollbar-track {
-  @apply bg-transparent;
-}
-
-.scrollable-content::-webkit-scrollbar-thumb {
-  @apply bg-muted rounded-full;
-}
-
-.scrollable-content::-webkit-scrollbar-thumb:hover {
-  @apply bg-muted/80;
 }
 </style>

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue';
-import { Icon } from '@iconify/vue';
+import { Inbox, ListChecks, LoaderCircle, RefreshCw, Trash2 } from '@lucide/vue';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { useToast } from '@/components/ui/sonner/use-toast';
 import PullToRefresh from '@/components/ui/pull-to-refresh/PullToRefresh.vue';
 import type { Notification } from '@/types/notification';
@@ -11,18 +11,17 @@ import { useSSEConnection } from './composable/useSSEConnection';
 import { useNotificationsData } from './composable/useNotificationsData';
 import { useNotificationFilters, type Category, type Group } from './composable/useNotificationFilters';
 
-import Login from '../user/Login.vue';
 import NotificationCard from './NotificationCard.vue';
 import NotificationGroupSwitch from './NotificationGroupSwitch.vue';
 import DeleteConfirmationDialog from './DeleteConfirmationDialog.vue';
 
 interface Props {
   session: {
-    user?: {
+    user: {
       email: string;
       name?: string | null;
-    } | null;
-  } | null;
+    };
+  };
   initialNotifications: Notification[];
   initialTotalPages: number;
   initialGroups?: Group[];
@@ -41,8 +40,7 @@ const props = withDefaults(defineProps<Props>(), {
 const { toast } = useToast();
 
 // User information
-const user = ref(props.session?.user);
-const userEmail = ref<string | undefined>(user.value?.email || undefined);
+const userEmail = computed(() => props.session.user.email);
 const selectionMode = ref(false);
 const selectedNotificationIds = ref<Set<string>>(new Set());
 const showBatchDeleteDialog = ref(false);
@@ -58,14 +56,6 @@ const selectedDeleteDescription = computed(() => {
   return `Are you sure you want to delete ${count} selected notification${count === 1 ? '' : 's'}? This action cannot be undone.`;
 });
 
-// Watch for user email changes
-watch(
-  () => user.value?.email,
-  (newEmail) => {
-    userEmail.value = newEmail || undefined;
-  },
-);
-
 // Initialize notification filters
 const { currentGroup, currentCategory, processNewNotification, switchToNotificationContext, initializeKnownFilters } =
   useNotificationFilters('all', 'all');
@@ -75,7 +65,6 @@ const {
   notifications,
   currentPage,
   isLoading,
-  initialLoading,
   isLoadFailed,
   fetchNotifications,
   loadMoreNotifications,
@@ -328,37 +317,33 @@ const syncVisibleNotifications = () => {
 };
 
 onMounted(() => {
-  if (userEmail.value) {
-    // Initialize known filters
-    initializeKnownFilters(props.initialCategories, props.initialGroups);
+  // Initialize known filters
+  initializeKnownFilters(props.initialCategories, props.initialGroups);
 
-    // Connect to SSE
-    connect();
+  // Connect to SSE
+  connect();
 
-    // Fetch notifications if needed
-    if (notifications.value.length === 0) {
-      fetchNotifications(1, currentGroup.value, currentCategory.value);
-    }
+  // Fetch notifications if needed
+  if (notifications.value.length === 0) {
+    fetchNotifications(1, currentGroup.value, currentCategory.value);
+  }
 
-    setupLoadMoreObserver();
+  setupLoadMoreObserver();
 
-    // Setup reconnect listener for SSE
-    document.addEventListener('reconnectSSE', handleReconnectSSE as EventListener);
-    document.addEventListener('alphapush:notifications-read', handleNotificationsRead as EventListener);
-    document.addEventListener('alphapush:new-notification', handleServiceWorkerNotification as EventListener);
-    window.addEventListener('focus', syncVisibleNotifications);
-    visibilitySyncInterval = window.setInterval(syncVisibleNotifications, 60_000);
+  // Setup reconnect listener for SSE
+  document.addEventListener('reconnectSSE', handleReconnectSSE as EventListener);
+  document.addEventListener('alphapush:notifications-read', handleNotificationsRead as EventListener);
+  document.addEventListener('alphapush:new-notification', handleServiceWorkerNotification as EventListener);
+  window.addEventListener('focus', syncVisibleNotifications);
+  visibilitySyncInterval = window.setInterval(syncVisibleNotifications, 60_000);
 
-    // Entering the app marks currently visible notifications as read.
-    markNotificationsReadLocally(undefined, new Date(), true);
+  // Entering the app marks currently visible notifications as read.
+  markNotificationsReadLocally(undefined, new Date(), true);
 
-    // Check for notificationId in body data attribute
-    const notificationId = document.body.getAttribute('data-notification-id');
-    if (notificationId) {
-      handleNotificationIdFromRoute(notificationId);
-    }
-  } else {
-    console.log('User not logged in, skipping SSE connection and initial fetch');
+  // Check for notificationId in body data attribute
+  const notificationId = document.body.getAttribute('data-notification-id');
+  if (notificationId) {
+    handleNotificationIdFromRoute(notificationId);
   }
 });
 
@@ -375,19 +360,6 @@ onUnmounted(() => {
     visibilitySyncInterval = null;
   }
 });
-
-// Watch for user changes
-watch(
-  () => user.value,
-  (newUser) => {
-    if (newUser?.email) {
-      connect();
-    } else {
-      console.log('User logged out, closing SSE connection');
-      disconnect();
-    }
-  },
-);
 
 watch(notifications, (currentNotifications) => {
   if (!selectionMode.value) {
@@ -410,103 +382,88 @@ watch(notifications, (currentNotifications) => {
 </script>
 
 <template>
-  <div class="flex flex-col items-center w-full">
-    <div class="w-full pb-6 box-border">
-      <template v-if="user">
-        <!-- Use the new PullToRefresh component -->
-        <PullToRefresh :onRefresh="handleRefresh" :enabled="props.enablePullToRefresh">
-          <!-- Content wrapper -->
-          <div class="content-wrapper">
-            <!-- Add the filter component -->
-            <NotificationGroupSwitch
-              :initialGroup="currentGroup"
-              :initialCategory="currentCategory"
-              :initialGroups="props.initialGroups"
-              :initialCategories="props.initialCategories"
-              :categoriesByGroup="props.categoriesByGroup"
-              @filterChange="handleFilterChange"
-            />
-
-            <div v-if="hasNotifications" class="items-center justify-end gap-2 mb-3" :class="selectionMode ? 'flex' : 'hidden md:flex'">
-              <template v-if="selectionMode">
-                <span class="mr-auto text-sm font-medium text-muted-foreground">{{ selectedCount }} selected</span>
-                <Button variant="ghost" size="sm" @click="selectAllVisibleNotifications">Select all</Button>
-                <Button variant="ghost" size="sm" @click="clearSelection">Cancel</Button>
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  :disabled="selectedCount === 0 || isDeletingSelected"
-                  @click="showBatchDeleteDialog = true"
-                >
-                  <Icon icon="mdi:delete" class="mr-1.5 h-4 w-4" />
-                  Delete
-                </Button>
-              </template>
-              <Button v-else variant="outline" size="sm" @click="enterSelectionMode()">
-                <Icon icon="mdi:checkbox-multiple-marked-outline" class="mr-1.5 h-4 w-4" />
-                Select
-              </Button>
-            </div>
-
-            <div class="notification-content">
-              <template v-if="!initialLoading">
-                <div v-if="notifications.length > 0" class="space-y-4" id="notification-list">
-                  <NotificationCard
-                    v-for="notification in notifications"
-                    :key="notification.id"
-                    :notification="notification"
-                    :selection-enabled="true"
-                    :selection-mode="selectionMode"
-                    :selected="selectedNotificationIds.has(notification.id)"
-                    @deleted="handleNotificationDeleted"
-                    @selection-start="enterSelectionMode"
-                    @selection-toggle="toggleNotificationSelection"
-                  />
-                </div>
-                <Card v-else>
-                  <CardContent class="flex items-center justify-center p-6">
-                    <p class="text-muted-foreground">There's no notification here...</p>
-                  </CardContent>
-                </Card>
-              </template>
-              <div v-if="hasMoreNotifications" ref="loadMoreSentinel" class="h-px" aria-hidden="true"></div>
-              <div v-if="isLoading" class="flex justify-center mt-4 overflow-hidden">
-                <Icon icon="mdi:loading" class="animate-spin h-6 w-6 text-primary" />
-              </div>
-              <div v-if="isLoadFailed" class="flex flex-col items-center mt-4">
-                <p class="text-red-500 text-xs">Failed to load notifications. Please try again.</p>
-                <Button class="mt-2" variant="outline" @click="retryFetchNotifications(currentGroup, currentCategory)"
-                  >Retry</Button
-                >
-              </div>
-            </div>
-          </div>
-        </PullToRefresh>
+  <PullToRefresh :onRefresh="handleRefresh" :enabled="props.enablePullToRefresh">
+    <div class="mb-5 flex min-h-10 flex-wrap items-center gap-2">
+      <h1 class="page-title mr-auto" :class="{ 'sr-only': selectionMode }">Inbox</h1>
+      <template v-if="selectionMode">
+        <span class="mr-auto text-sm font-medium" aria-live="polite">{{ selectedCount }} selected</span>
+        <Button variant="ghost" size="sm" class="px-2" @click="selectAllVisibleNotifications">Select all</Button>
+        <Button variant="ghost" size="sm" class="px-2" @click="clearSelection">Cancel</Button>
+        <Button
+          variant="destructive"
+          size="sm"
+          aria-label="Delete selected notifications"
+          :disabled="selectedCount === 0 || isDeletingSelected"
+          @click="showBatchDeleteDialog = true"
+        >
+          <Trash2 aria-hidden="true" />
+          <span class="hidden sm:inline">Delete</span>
+        </Button>
       </template>
-      <Card v-else class="w-full mb-4 overflow-hidden">
-        <Login />
-      </Card>
+      <template v-else>
+        <Button v-if="hasNotifications" variant="ghost" size="sm" @click="enterSelectionMode()">
+          <ListChecks aria-hidden="true" />
+          Select
+        </Button>
+        <Button variant="outline" size="icon-sm" aria-label="Refresh inbox" title="Refresh inbox" :disabled="isLoading" @click="handleRefresh">
+          <RefreshCw :class="{ 'motion-safe:animate-spin': isLoading }" aria-hidden="true" />
+        </Button>
+      </template>
     </div>
-    <DeleteConfirmationDialog
-      v-if="showBatchDeleteDialog"
-      :isOpen="showBatchDeleteDialog"
-      title="Delete selected notifications"
-      :description="selectedDeleteDescription"
-      confirmLabel="Delete"
-      @confirm="handleDeleteSelected"
-      @cancel="showBatchDeleteDialog = false"
-      @update:isOpen="(value) => (showBatchDeleteDialog = value)"
+
+    <NotificationGroupSwitch
+      :initialGroup="currentGroup"
+      :initialCategory="currentCategory"
+      :initialGroups="props.initialGroups"
+      :initialCategories="props.initialCategories"
+      :categoriesByGroup="props.categoriesByGroup"
+      @filterChange="handleFilterChange"
     />
-  </div>
+
+    <div :aria-busy="isLoading">
+      <div v-if="hasNotifications" class="space-y-3" id="notification-list">
+        <NotificationCard
+          v-for="notification in notifications"
+          :key="notification.id"
+          :notification="notification"
+          :selection-enabled="true"
+          :selection-mode="selectionMode"
+          :selected="selectedNotificationIds.has(notification.id)"
+          @deleted="handleNotificationDeleted"
+          @selection-start="enterSelectionMode"
+          @selection-toggle="toggleNotificationSelection"
+        />
+      </div>
+      <Card v-else-if="!isLoading && !isLoadFailed" class="flex flex-col items-center px-4 py-14 text-center">
+        <Inbox class="mb-4 size-8 text-muted-foreground" aria-hidden="true" />
+        <h2 class="text-base font-semibold">No notifications</h2>
+        <template v-if="currentGroup !== 'all' || currentCategory !== 'all'">
+          <p class="mt-1 text-sm text-muted-foreground">No messages match these filters.</p>
+          <Button variant="outline" size="sm" class="mt-5" @click="handleFilterChange('all', 'all')">Clear filters</Button>
+        </template>
+        <template v-else>
+          <p class="mt-1 text-sm text-muted-foreground">New notifications will appear here.</p>
+          <Button as="a" href="/sender" variant="outline" class="mt-5" size="sm">Send a notification</Button>
+        </template>
+      </Card>
+      <div v-if="hasMoreNotifications" ref="loadMoreSentinel" class="h-px" aria-hidden="true"></div>
+      <div v-if="isLoading && !hasNotifications" class="flex justify-center py-10">
+        <LoaderCircle class="size-6 motion-safe:animate-spin" aria-hidden="true" />
+      </div>
+      <div v-if="isLoadFailed" class="flex flex-col items-center gap-3 py-8">
+        <p role="alert" class="text-sm">Couldn’t load notifications.</p>
+        <Button variant="outline" @click="retryFetchNotifications(currentGroup, currentCategory)">Retry</Button>
+      </div>
+    </div>
+  </PullToRefresh>
+  <DeleteConfirmationDialog
+    v-if="showBatchDeleteDialog"
+    :isOpen="showBatchDeleteDialog"
+    title="Delete selected notifications"
+    :description="selectedDeleteDescription"
+    confirmLabel="Delete"
+    @confirm="handleDeleteSelected"
+    @cancel="showBatchDeleteDialog = false"
+    @update:isOpen="(value) => (showBatchDeleteDialog = value)"
+  />
 </template>
-
-<style>
-.content-wrapper {
-  transition: transform 0.2s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-  will-change: transform;
-}
-
-.notification-content {
-  position: relative;
-}
-</style>

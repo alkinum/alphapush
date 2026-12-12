@@ -1,87 +1,45 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
-import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerFooter } from '@/components/ui/drawer';
-import { Button } from '@/components/ui/button';
-import { Icon } from '@iconify/vue';
+import { onMounted, ref } from 'vue';
+import { Download } from '@lucide/vue';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 
-const isOpen = ref(false);
-const isIOS = ref(false);
-const isMobile = ref(false);
+defineProps<{ compact?: boolean }>();
+
+const installed = ref(false);
+const steps = ref([
+  'Open your browser’s menu or select the install icon in the address bar.',
+  'Choose “Install AlphaPush” or “Add to Dock” if available.',
+  'Confirm, then open AlphaPush from your apps.',
+]);
 
 onMounted(() => {
-  isIOS.value = /iPad|iPhone|iPod/.test(navigator.userAgent);
-  isMobile.value = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-
-  const isStandalone = window.matchMedia('(display-mode: standalone)').matches;
-
-  if (!isStandalone && isMobile.value) {
-    if (isIOS.value) {
-      isOpen.value = true;
-    } else {
-      const lastShownDate = localStorage.getItem('lastPWAGuidanceShown');
-      const currentDate = new Date().getTime();
-
-      if (!lastShownDate || currentDate - parseInt(lastShownDate) > 7 * 24 * 60 * 60 * 1000) {
-        isOpen.value = true;
-        localStorage.setItem('lastPWAGuidanceShown', currentDate.toString());
-      }
-    }
+  installed.value = window.matchMedia('(display-mode: standalone)').matches;
+  if (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+    steps.value = ['Open this page in Safari and tap Share.', 'Choose “Add to Home Screen”.', 'Tap Add, then open AlphaPush from your Home Screen.', 'Sign in and tap “Allow notifications” to receive alerts.'];
+  } else if (/Android/.test(navigator.userAgent)) {
+    steps.value = ['Open the browser menu.', 'Choose “Install app” or “Add to Home screen”.', 'Confirm, then open AlphaPush from your Home screen.'];
   }
 });
-
-const closeDrawer = () => {
-  isOpen.value = false;
-};
 </script>
 
 <template>
-  <Drawer v-model:open="isOpen" v-if="isMobile">
-    <DrawerContent>
-      <DrawerHeader>
-        <DrawerTitle>Add App to Home Screen</DrawerTitle>
-      </DrawerHeader>
-      <div class="p-4 pb-0">
-        <div v-if="isIOS">
-          <!-- iOS guidance content -->
-          <ol class="list-none space-y-4">
-            <li class="flex items-center">
-              <Icon icon="mdi:export-variant" class="mr-2 text-2xl text-blue-500" />
-              <span>Tap the "Share" button at the bottom</span>
-            </li>
-            <li class="flex items-center">
-              <Icon icon="mdi:plus-box-outline" class="mr-2 text-2xl text-blue-500" />
-              <span>Select "Add to Home Screen" from the menu</span>
-            </li>
-            <li class="flex items-center">
-              <Icon icon="mdi:check-circle-outline" class="mr-2 text-2xl text-green-500" />
-              <span>Tap "Add" to confirm</span>
-            </li>
-          </ol>
-        </div>
-        <div v-else>
-          <!-- Android guidance content -->
-          <ol class="list-none space-y-4">
-            <li class="flex items-center">
-              <Icon icon="mdi:dots-vertical" class="mr-2 text-2xl text-blue-500" />
-              <span>Tap the menu button (three dots) in the top right</span>
-            </li>
-            <li class="flex items-center">
-              <Icon icon="mdi:cellphone-link" class="mr-2 text-2xl text-blue-500" />
-              <span>Select "Add to Home screen" option</span>
-            </li>
-            <li class="flex items-center">
-              <Icon icon="mdi:check-circle-outline" class="mr-2 text-2xl text-green-500" />
-              <span>Tap "Add" to confirm</span>
-            </li>
-          </ol>
-        </div>
-      </div>
-      <DrawerFooter>
-        <Button @click="closeDrawer" class="w-full">
-          <Icon icon="mdi:check" class="mr-2" />
-          Got it
-        </Button>
-      </DrawerFooter>
-    </DrawerContent>
-  </Drawer>
+  <Dialog v-if="!installed">
+    <DialogTrigger class="app-link min-w-11" aria-label="Install app" title="Install app">
+      <Download class="size-4" aria-hidden="true" />
+      <span :class="{ 'hidden sm:inline': compact }">Install app</span>
+    </DialogTrigger>
+    <DialogContent class="max-w-sm">
+      <DialogHeader class="text-left">
+        <img src="/icons/favicon.png?v=2" width="44" height="44" alt="" class="brand-icon mb-3" />
+        <DialogTitle>Install AlphaPush</DialogTitle>
+        <DialogDescription>Open your inbox directly from your device.</DialogDescription>
+      </DialogHeader>
+      <ol class="space-y-4 pt-2">
+        <li v-for="(step, index) in steps" :key="step" class="flex items-start gap-3 text-sm leading-6">
+          <span class="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold" aria-hidden="true">{{ index + 1 }}</span>
+          {{ step }}
+        </li>
+      </ol>
+    </DialogContent>
+  </Dialog>
 </template>

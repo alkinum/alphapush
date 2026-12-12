@@ -199,7 +199,7 @@ async function handlePushEvent(event) {
     // Repeated transport attempts replace the same notification.
     tag: data.id || undefined,
     body: data.body || data.content || 'Open AlphaPush to view this notification.',
-    icon: data.iconUrl || '/icons/icon-192x192.png',
+    icon: data.iconUrl || '/icons/icon-192x192.png?v=2',
     vibrate: [100, 75, 240],
     data: {
       id: data.id,
@@ -410,7 +410,7 @@ async function showNotificationWithReceipt(title, options) {
 async function showFallbackNotification(data) {
   await showNotificationWithReceipt('New notification', {
     body: 'Open AlphaPush to view the latest notification.',
-    icon: '/icons/icon-192x192.png',
+    icon: '/icons/icon-192x192.png?v=2',
     data: {
       id: data?.id,
       subscriptionId: data?.subscriptionId,
