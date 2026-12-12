@@ -203,12 +203,14 @@ standard Web Push, but exactly-once delivery is not guaranteed.
 
 The service worker persists failed delivery receipts for up to seven days (latest
 100 entries), then retries on activation, new pushes, foreground/online events, and
-Background Sync where available. Safari declarative push continues to use its
-navigation receipt URL when the service worker does not run. Configure device-scoped
-Bark fallback and the delivery retry cron Worker for critical notifications. OS Focus,
-notification permissions, offline devices, and platform policies still affect delivery.
+Background Sync where available. Apple Web Push uses the standard `aes128gcm` and
+VAPID formats. Apple may display a declarative notification without running the worker.
+AlphaPush records provider acceptance separately and uses an inbox link for open receipts.
+Missing Apple receipts or ambiguous network failures do not trigger automatic Bark
+forwarding. Explicit **Always send to Bark** still enables parallel delivery. See the
+[iOS delivery checks and conditional SwiftUI plan](./docs/ios-delivery.md).
 
-Run targeted regression checks with `node --test test/reliability.test.mjs`.
+Run targeted regression checks with `node --test test/*.test.mjs`.
 These cover session cookie renewal, transport retries, subscription preservation,
 receipt replay, acknowledgement ordering, pagination races, and message HTML filtering.
 Notification Markdown is sanitized before rendering; long content expands without an
