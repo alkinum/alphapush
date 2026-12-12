@@ -4,7 +4,8 @@ import type { D1Database } from '@cloudflare/workers-types';
 import { createId } from '@paralleldrive/cuid2';
 import { getDb } from '@/db';
 import { userCredentials, subscriptions, pushNotifications } from '@/schema';
-import { WebPushService } from '@/services/webPushService';
+import { isApplePushEndpoint } from '@/utils/applePush';
+import { WebPushService, type PushAuthCache, type WebPushHttpError } from '@/services/webPushService';
 import { SubscriptionService } from '@/services/subscriptionService';
 import { ApprovalProcessService } from '@/services/approvalProcessService';
 import { StreamService } from '@/services/streamService';
@@ -19,9 +20,7 @@ const DEFAULT_PUSH_TTL_SECONDS = 60 * 60 * 24 * 28;
 
 export type PushServiceEnv = DeliveryRetryEnv & {
   DB: D1Database;
-  KV: {
-    put(key: string, value: string, options: { expirationTtl: number }): Promise<void>;
-  };
+  KV: PushAuthCache;
   APP_URL?: string;
 };
 
@@ -70,7 +69,7 @@ export class PushService {
   private env: PushServiceEnv;
   private streamService: StreamService;
 
-  constructor(db: ReturnType<typeof getDb>, env: PushServiceEnv) {
+  constructor(db: ReturnType<typeof getDb>, env: PushServiceEnv, private readonly requestOrigin: string) {
     this.db = db;
     this.env = env;
     this.streamService = new StreamService();
@@ -135,12 +134,7 @@ export class PushService {
     };
   }
 
-  /**
-   * Format message for Safari declarative push
-   * @param notification The notification object
-   * @param options Additional options for the notification
-   * @returns Formatted message for Safari
-   */
+  /** Preserve receipt identity even when WebKit displays the proposal without running the worker. */
   private formatSafariMessage(
     notification: Notification,
     options: {
@@ -153,193 +147,89 @@ export class PushService {
       receiptToken?: string;
     } = {}
   ): string {
-    // Get the app URL from environment, fallback to current origin
-    const appUrl = this.env.APP_URL || 'https://push.alkinum.dev';
-
-    // Build navigate URL with query parameters since Safari doesn't support data field
-    const baseUrl = notification.navigate_url || '/';
-
-    // Use appUrl as base for relative URLs
-    const fullBaseUrl = new URL(baseUrl, appUrl).toString();
-    const url = new URL(fullBaseUrl);
-
-    // Add all notification data as query parameters (matching sw.js data fields)
-    url.searchParams.set('id', notification.id); // Maps to notificationData.id
-    url.searchParams.set('notificationId', notification.id);
-
-    if (options.subscriptionId) {
-      url.searchParams.set('subscriptionId', options.subscriptionId);
-    }
-
-    if (options.attemptId) {
-      url.searchParams.set('attemptId', options.attemptId);
-    }
-
-    if (options.receiptToken) {
-      url.searchParams.set('receiptToken', options.receiptToken);
-    }
-
-    if (notification.categoryId) {
-      url.searchParams.set('categoryId', notification.categoryId);
-      url.searchParams.set('category', notification.categoryId); // Maps to notificationData.category
-    }
-
-    if (notification.groupId) {
-      url.searchParams.set('groupId', notification.groupId);
-      url.searchParams.set('notification_group', notification.groupId); // Maps to notificationData.notification_group
-    }
-
-    if (notification.type) {
-      url.searchParams.set('type', notification.type);
-    }
-
-    if (options.approvalId) {
-      url.searchParams.set('approvalId', options.approvalId);
-    }
-
-    if (options.approvalState) {
-      url.searchParams.set('approvalState', options.approvalState);
-    }
-
-    if (options.tempAccessToken) {
-      url.searchParams.set('tempAccessToken', options.tempAccessToken);
-    }
-
-    if (typeof options.badgeCount === 'number') {
-      url.searchParams.set('badgeCount', String(options.badgeCount));
-    }
-
-    if (notification.extraInfo) {
-      url.searchParams.set('extraInfo', notification.extraInfo);
-    }
-
-    if (notification.navigate_url) {
-      url.searchParams.set('navigateUrl', notification.navigate_url);
-    }
-
-    // Add createdAt timestamp (current time since notification is being sent now)
-    url.searchParams.set('createdAt', Date.now().toString());
-
-    const navigateUrl = url.toString();
-
-    // Build actions based on notification type
-    const actions = [];
-    if (notification.type === 'approval-process' && options.approvalId && options.tempAccessToken) {
-      // Create URLs for approve and reject actions
-      const approveUrl = new URL(fullBaseUrl);
-      approveUrl.searchParams.set('id', notification.id);
-      if (options.subscriptionId) {
-        approveUrl.searchParams.set('subscriptionId', options.subscriptionId);
-      }
-      if (options.attemptId) approveUrl.searchParams.set('attemptId', options.attemptId);
-      if (options.receiptToken) approveUrl.searchParams.set('receiptToken', options.receiptToken);
-      approveUrl.searchParams.set('approvalId', options.approvalId);
-      approveUrl.searchParams.set('action', 'approve');
-      approveUrl.searchParams.set('tempAccessToken', options.tempAccessToken);
-      approveUrl.searchParams.set('notificationId', notification.id);
-      approveUrl.searchParams.set('type', notification.type);
-      approveUrl.searchParams.set('createdAt', Date.now().toString());
-      if (notification.categoryId) {
-        approveUrl.searchParams.set('category', notification.categoryId);
-      }
-      if (notification.groupId) {
-        approveUrl.searchParams.set('notification_group', notification.groupId);
-      }
-
-      const rejectUrl = new URL(fullBaseUrl);
-      rejectUrl.searchParams.set('id', notification.id);
-      if (options.subscriptionId) {
-        rejectUrl.searchParams.set('subscriptionId', options.subscriptionId);
-      }
-      if (options.attemptId) rejectUrl.searchParams.set('attemptId', options.attemptId);
-      if (options.receiptToken) rejectUrl.searchParams.set('receiptToken', options.receiptToken);
-      rejectUrl.searchParams.set('approvalId', options.approvalId);
-      rejectUrl.searchParams.set('action', 'reject');
-      rejectUrl.searchParams.set('tempAccessToken', options.tempAccessToken);
-      rejectUrl.searchParams.set('notificationId', notification.id);
-      rejectUrl.searchParams.set('type', notification.type);
-      rejectUrl.searchParams.set('createdAt', Date.now().toString());
-      if (notification.categoryId) {
-        rejectUrl.searchParams.set('category', notification.categoryId);
-      }
-      if (notification.groupId) {
-        rejectUrl.searchParams.set('notification_group', notification.groupId);
-      }
-
-      actions.push(
-        {
-          action: 'reject',
-          title: 'Reject',
-          navigate: rejectUrl.toString(),
-        },
-        {
-          action: 'approve',
-          title: 'Approve',
-          navigate: approveUrl.toString(),
-        }
-      );
-    } else {
-      // Default action for non-approval notifications
-      const detailUrl = new URL(fullBaseUrl);
-      detailUrl.searchParams.set('id', notification.id);
-      detailUrl.searchParams.set('notificationId', notification.id);
-      if (options.subscriptionId) {
-        detailUrl.searchParams.set('subscriptionId', options.subscriptionId);
-      }
-      if (options.attemptId) detailUrl.searchParams.set('attemptId', options.attemptId);
-      if (options.receiptToken) detailUrl.searchParams.set('receiptToken', options.receiptToken);
-      detailUrl.searchParams.set('action', 'detail');
-      if (notification.type) {
-        detailUrl.searchParams.set('type', notification.type);
-      }
-      if (notification.categoryId) {
-        detailUrl.searchParams.set('categoryId', notification.categoryId);
-        detailUrl.searchParams.set('category', notification.categoryId);
-      }
-      if (notification.groupId) {
-        detailUrl.searchParams.set('groupId', notification.groupId);
-        detailUrl.searchParams.set('notification_group', notification.groupId);
-      }
-
-      actions.push({
-        action: 'detail',
-        title: 'View Details',
-        navigate: detailUrl.toString(),
-      });
-    }
-
-    // Create declarative push message format for Safari
-    const declarativeMessage = {
-      web_push: 8030,
-      notification: {
-        title: notification.title || 'Notification',
-        body: notification.content,
-        navigate: navigateUrl,
-        silent: false,
-        ...(notification.iconUrl && { icon: notification.iconUrl }),
-        ...(notification.subtitle && { tag: notification.subtitle }),
-        // Include data field matching sw.js notification data structure
-        data: {
-          id: notification.id,
-          subscriptionId: options.subscriptionId,
-          attemptId: options.attemptId,
-          receiptToken: options.receiptToken,
-          category: notification.categoryId,
-          notification_group: notification.groupId,
-          type: notification.type,
-          approvalId: options.approvalId,
-          createdAt: Date.now(),
-          tempAccessToken: options.tempAccessToken,
-          navigateUrl: notification.navigate_url,
-          extraInfo: notification.extraInfo,
-          approvalState: options.approvalState,
-          badgeCount: options.badgeCount,
-        },
-        actions,
-      },
+    const home = new URL('/', this.env.APP_URL || this.requestOrigin);
+    const approval = notification.type === 'approval-process';
+    const encrypted = notification.type === 'encrypted';
+    const badge = options.badgeCount?.toString();
+    const createdAt = Date.now();
+    const receipt = {
+      notificationId: notification.id,
+      subscriptionId: options.subscriptionId,
+      attemptId: options.attemptId,
+      receiptToken: options.receiptToken,
     };
 
-    return JSON.stringify(declarativeMessage);
+    // Only the app may receive a receipt token. The worker can open a separate
+    // external link after reporting the click, without decorating that link.
+    let target = home;
+    if (notification.navigate_url) {
+      try {
+        const url = new URL(notification.navigate_url, home);
+        if (url.origin !== 'null' && url.origin === home.origin && url.protocol === home.protocol &&
+            !url.username && !url.password) target = url;
+      } catch { /* Invalid optional destinations fall back to the inbox. */ }
+    }
+
+    function link(base: URL, action?: string): string {
+      const url = new URL(base);
+      for (const [key, value] of Object.entries(receipt)) {
+        if (value) url.searchParams.set(key, value);
+      }
+      if (action) url.searchParams.set('action', action);
+      if (approval && options.approvalId) url.searchParams.set('approvalId', options.approvalId);
+      return url.href;
+    }
+
+    const render = (body: string, compact: boolean) => {
+      const base = compact ? home : target;
+      const actions = approval && options.approvalId && options.tempAccessToken
+        ? [
+          { action: 'reject', title: 'Reject', navigate: link(base, 'reject') },
+          { action: 'approve', title: 'Approve', navigate: link(base, 'approve') },
+        ]
+        : [{ action: 'detail', title: 'View Details', navigate: link(base, 'detail') }];
+      return JSON.stringify({
+        web_push: 8030,
+        mutable: true,
+        app_badge: badge,
+        notification: {
+          title: compact ? compactTitle(notification.title) : notification.title || 'AlphaPush',
+          body,
+          navigate: link(base),
+          silent: false,
+          tag: notification.id,
+          // Early WebKit releases looked for these fields inside notification.
+          mutable: true,
+          app_badge: badge,
+          icon: compact ? undefined : notification.iconUrl || undefined,
+          data: {
+            id: notification.id,
+            subscriptionId: options.subscriptionId,
+            attemptId: options.attemptId,
+            receiptToken: options.receiptToken,
+            type: notification.type || undefined,
+            approvalId: options.approvalId,
+            approvalState: options.approvalState,
+            tempAccessToken: options.tempAccessToken,
+            createdAt,
+            badgeCount: options.badgeCount,
+            category: notification.categoryId || undefined,
+            notification_group: notification.groupId || undefined,
+            navigate_url: compact || approval ? undefined : notification.navigate_url || undefined,
+            content: encrypted && !compact ? notification.content : undefined,
+            extraInfo: encrypted && !compact ? notification.extraInfo : undefined,
+          },
+          actions,
+        },
+      });
+    };
+
+    const body = encrypted ? 'Open AlphaPush to read this encrypted message.' : notification.content;
+    const full = render(body, false);
+    if (messageFits(full)) return full;
+    // A ciphertext cannot be truncated. On overflow, only send a visible
+    // placeholder. The complete stored notification is fetched by ID.
+    return fitPreview(body, preview => render(preview, true));
   }
 
   private async recordWebPushSent(notificationId: string, userEmail: string): Promise<void> {
@@ -406,20 +296,22 @@ export class PushService {
 
       logger.debug(`Found ${userSubscriptions.length} subscriptions for user: ${user.email}`);
 
-      const webPushService = new WebPushService(user.publicKey, user.privateKey, `mailto:${user.email}`);
+      const webPushService = new WebPushService(user.publicKey, user.privateKey, `mailto:${user.email}`, this.env.KV);
       const subscriptionService = new SubscriptionService(this.env.DB);
       const deliveryRetryService = new DeliveryRetryService(this.db, this.env);
-      const subscriptionsToRemove = new Set<string>();
+      const subscriptionsToRemove = new Map<string, string>();
+      const sentEndpoints = new Set<string>();
       const badgeCount = options.badgeCount ?? await this.getUnreadCount(user.email);
 
       const sendDeviceFallback = async (
         sub: typeof subscriptions.$inferSelect,
         reason: string,
-        existingAttemptId?: string
+        existingAttemptId?: string,
+        detail?: string
       ): Promise<void> => {
         if (!sub.barkFallbackEnabled || !sub.barkDeviceKey) {
           if (existingAttemptId) {
-            await deliveryRetryService.markAttemptTerminal(existingAttemptId, reason, reason);
+            await deliveryRetryService.markAttemptTerminal(existingAttemptId, reason, detail || reason);
           }
           return;
         }
@@ -455,7 +347,9 @@ export class PushService {
         }
       };
 
-      // Send notifications to all subscriptions
+      // Concurrent registrations can leave two rows for one endpoint. Retain
+      // distinct installations even when they share a device fingerprint.
+      userSubscriptions.sort((a, b) => (b.updatedAt?.getTime() || 0) - (a.updatedAt?.getTime() || 0));
       for (const sub of userSubscriptions) {
         let subscription: PushSubscription;
         let message: string;
@@ -472,10 +366,14 @@ export class PushService {
             subscriptionId: sub.id,
             reason,
           });
-          subscriptionsToRemove.add(sub.id);
+          subscriptionsToRemove.set(sub.id, sub.subscription);
           await sendDeviceFallback(sub, 'stored-subscription-invalid');
           continue;
         }
+
+        if (sentEndpoints.has(subscription.endpoint)) continue;
+        sentEndpoints.add(subscription.endpoint);
+        const apple = !!sub.isSafari || isApplePushEndpoint(subscription.endpoint);
 
         let attempt: Awaited<ReturnType<DeliveryRetryService['createAttempt']>> | undefined;
         try {
@@ -491,7 +389,9 @@ export class PushService {
 
         try {
           const deliveryOptions = {
-            ...options,
+            approvalId: options.approvalId,
+            tempAccessToken: options.tempAccessToken,
+            approvalState: options.approvalState,
             badgeCount,
             subscriptionId: sub.id,
             attemptId: attempt?.id,
@@ -499,21 +399,25 @@ export class PushService {
           };
 
           // Format message based on subscription type (Safari vs standard)
-          message = sub.isSafari
+          message = apple
             ? this.formatSafariMessage(notification, deliveryOptions)
             : JSON.stringify({
               ...notification,
-              approvalState: options.approvalState,
-              approvalId: options.approvalId,
-              tempAccessToken: options.tempAccessToken,
-              badgeCount,
-              subscriptionId: sub.id,
-              attemptId: attempt?.id,
-              receiptToken: attempt?.receiptToken || undefined,
+              ...deliveryOptions,
             });
 
-          // Check message size
-          if (new TextEncoder().encode(message).length > MAX_MESSAGE_SIZE) {
+          if (!apple && !messageFits(message)) {
+            const encrypted = notification.type === 'encrypted';
+            message = fitPreview(encrypted ? '' : notification.content, content => JSON.stringify({
+              id: notification.id,
+              title: compactTitle(notification.title),
+              type: notification.type,
+              createdAt: notification.createdAt,
+              content,
+              ...deliveryOptions,
+            }));
+          }
+          if (!messageFits(message)) {
             logger.error(`Message size exceeds 4KB limit for notification: ${notification.id}`);
             failedPushes.push({
               subscriptionId: sub.id,
@@ -534,7 +438,7 @@ export class PushService {
         }
 
         try {
-          logger.debug(`Sending notification to subscription: ${sub.id} (isSafari: ${sub.isSafari})`);
+          logger.debug(`Sending notification to subscription: ${sub.id} (Apple: ${apple})`);
           await webPushService.sendNotification(subscription, message, {
             ttl: DEFAULT_PUSH_TTL_SECONDS,
             topic: getPushTopic(options.topic, notification.id),
@@ -542,7 +446,9 @@ export class PushService {
           });
         } catch (error) {
           const statusCode = getPushErrorStatusCode(error);
-          if (isExpiredPushSubscriptionStatusCode(statusCode)) {
+          const pushError = error as Partial<WebPushHttpError> | null;
+          const uncertain = apple && pushError?.deliveryUnknown;
+          if (!uncertain && isExpiredPushSubscriptionStatusCode(statusCode)) {
             const reason = getPushErrorReason(error, `Web Push subscription expired (${statusCode})`);
             logger.info(`Removing expired push subscription ${sub.id}: ${reason}`, {
               subscriptionId: sub.id,
@@ -553,7 +459,7 @@ export class PushService {
               subscriptionId: sub.id,
               reason,
             });
-            subscriptionsToRemove.add(sub.id);
+            subscriptionsToRemove.set(sub.id, sub.subscription);
             await sendDeviceFallback(sub, 'web-push-subscription-expired', attempt?.id);
             continue;
           }
@@ -564,11 +470,14 @@ export class PushService {
             reason: getPushErrorReason(error, 'Web Push send failed'),
           });
 
-          await sendDeviceFallback(
-            sub,
-            'web-push-send-failed',
-            attempt?.id
-          );
+          if (uncertain && !sub.barkFallbackAlways) {
+            if (attempt) await deliveryRetryService.markAttemptTerminal(attempt.id, 'unconfirmed', 'transport-unknown');
+            continue;
+          }
+          const detail = apple && statusCode
+            ? [statusCode, pushError?.providerReason].filter(Boolean).join('/')
+            : undefined;
+          await sendDeviceFallback(sub, 'web-push-send-failed', attempt?.id, detail);
 
           try {
             await this.db
@@ -579,7 +488,7 @@ export class PushService {
                 failureCount: (sub.failureCount || 0) + 1,
                 updatedAt: new Date(),
               })
-              .where(eq(subscriptions.id, sub.id));
+              .where(and(eq(subscriptions.id, sub.id), eq(subscriptions.subscription, sub.subscription)));
           } catch (updateError) {
             logger.error(`Failed to update subscription failure state for ${sub.id}:`, updateError);
           }
@@ -588,6 +497,16 @@ export class PushService {
         }
 
         successfulPushes += 1;
+
+        // Do not put accepted Apple messages on the automatic fallback queue.
+        // recordAck can still promote this state, including a late open.
+        if (apple && attempt) {
+          try {
+            await deliveryRetryService.markAttemptTerminal(attempt.id, 'accepted');
+          } catch (error) {
+            logger.error('Failed to record Apple Web Push acceptance:', error);
+          }
+        }
 
         try {
           await this.db
@@ -598,7 +517,7 @@ export class PushService {
               failureCount: 0,
               updatedAt: new Date(),
             })
-            .where(eq(subscriptions.id, sub.id));
+            .where(and(eq(subscriptions.id, sub.id), eq(subscriptions.subscription, sub.subscription)));
         } catch (error) {
           logger.error(`Failed to update subscription success state for ${sub.id}:`, error);
         }
@@ -633,9 +552,9 @@ export class PushService {
       }
 
       // Clean up invalid or expired subscriptions after the send loop so iteration stays stable.
-      for (const subscriptionId of subscriptionsToRemove) {
+      for (const [subscriptionId, snapshot] of subscriptionsToRemove) {
         logger.debug(`Removing invalid or expired subscription: ${subscriptionId}`);
-        const isDeleted = await subscriptionService.deleteSubscriptionById(subscriptionId);
+        const isDeleted = await subscriptionService.deleteSubscriptionById(subscriptionId, snapshot);
         if (isDeleted) {
           removedSubscriptions += 1;
           logger.info(`Removed invalid or expired subscription: ${subscriptionId}`);
@@ -737,6 +656,31 @@ export class PushService {
       };
     }
   }
+}
+
+const encoder = new TextEncoder();
+
+function messageFits(message: string): boolean {
+  return encoder.encode(message).byteLength <= MAX_MESSAGE_SIZE;
+}
+
+function compactTitle(value?: string | null): string {
+  return value ? Array.from(value.slice(0, 161)).slice(0, 80).join('') : 'AlphaPush';
+}
+
+// Budget the actual serialized JSON, including escaping and multi-byte characters.
+// Cap the work for very long messages and split only at Unicode code point boundaries.
+function fitPreview(body: string, render: (preview: string) => string): string {
+  const points = Array.from(body.slice(0, MAX_MESSAGE_SIZE + 1));
+  let low = 0;
+  let high = Math.min(points.length, MAX_MESSAGE_SIZE);
+  const preview = (length: number) => points.slice(0, length).join('') + (length < points.length ? '…' : '');
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (messageFits(render(preview(mid)))) low = mid;
+    else high = mid - 1;
+  }
+  return render(preview(low));
 }
 
 function getPushErrorStatusCode(error: unknown): number | null {

@@ -78,7 +78,7 @@ export class BarkFallbackService {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
-        redirect: 'error',
+        redirect: 'manual',
         signal: AbortSignal.timeout(10_000),
       });
 

@@ -50,7 +50,7 @@ export const POST: APIRoute = async (context) => {
           'Idempotency-Key': claimed.id,
         },
         body: JSON.stringify({ notificationId: claimed.notificationId, approvalId, state }),
-        redirect: 'error',
+        redirect: 'manual',
         signal: AbortSignal.timeout(10_000),
       });
       // Release the response stream; only the status is needed.

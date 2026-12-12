@@ -22,7 +22,7 @@ const repairDescription = ref('Notifications need to be repaired on this device.
 const { toast } = useToast();
 
 onMounted(() => {
-  isIOS.value = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  isIOS.value = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   void evaluateNotificationState();
   document.addEventListener('subscriptionSuccess', handleSubscriptionSuccess);
   document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -49,7 +49,7 @@ const requestPermission = async () => {
       if (isIOS.value) {
         toast({
           title: 'Notification Permission Denied',
-          description: 'To make the app work, please re-add it to your home screen.',
+          description: 'Open Settings → Notifications → AlphaPush and turn on Allow Notifications.',
           variant: 'destructive',
         });
       } else {
@@ -73,8 +73,8 @@ const repairNotifications = async () => {
     }
 
     toast({
-      title: 'Notifications Repaired',
-      description: 'This device has been resubscribed to Web Push.',
+      title: 'Subscription updated',
+      description: 'Send a test message to check delivery on this device.',
     });
 
     alertMode.value = null;

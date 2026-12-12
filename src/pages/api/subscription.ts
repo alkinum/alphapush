@@ -6,6 +6,7 @@ import { getDb } from '@/db';
 import { subscriptions } from '@/schema';
 import { defaultPreferences } from '@/services/userPreferenceService';
 import { validateBarkTarget } from '@/services/barkFallbackService';
+import { isApplePushEndpoint, isApplePushSubscription } from '@/utils/applePush';
 import { logger } from '@/utils/logger';
 
 interface BarkFallbackConfigInput {
@@ -131,15 +132,16 @@ export const GET: APIRoute = async (context) => {
       const hasRecentSeen = !!lastSeenAt && now - lastSeenAt < STALE_SUBSCRIPTION_THRESHOLD_MS;
       const hasRecentSuccess = !!lastSuccessAt && now - lastSuccessAt < STALE_SUBSCRIPTION_THRESHOLD_MS;
       const isStale = !hasRecentSeen && !hasRecentSuccess;
+      const isSafari = isApplePushSubscription(subscription);
       const noAckCount = subscription.noAckCount || 0;
       const noAckThreshold = Number(subscriptionEnv.PUSH_NO_ACK_FAILURE_THRESHOLD || DEFAULT_NO_ACK_FAILURE_THRESHOLD);
       const isFailing =
         (failureCount >= 3 && (!lastSuccessAt || (!!lastFailureAt && lastFailureAt >= lastSuccessAt))) ||
-        noAckCount >= noAckThreshold;
+        (!isSafari && noAckCount >= noAckThreshold);
 
       return {
         id: subscription.id,
-        isSafari: !!subscription.isSafari,
+        isSafari,
         barkFallbackEnabled: !!subscription.barkFallbackEnabled,
         hasBarkDeviceKey: !!subscription.barkDeviceKey,
         noAckCount,
@@ -197,7 +199,7 @@ export const PUT: APIRoute = async (context) => {
       isSafari?: boolean;
       barkFallback?: BarkFallbackConfigInput;
     };
-    const { subscription, oldEndpoint, isSafari = false } = body;
+    const { subscription, oldEndpoint } = body;
     let { deviceFingerprint } = body;
     const barkFallbackConfig = normalizeBarkFallbackConfig(body.barkFallback);
 
@@ -257,8 +259,6 @@ export const PUT: APIRoute = async (context) => {
       });
     }
 
-    logger.debug('Processing subscription update:', { userEmail, deviceFingerprint, isSafari });
-
     existingSubscription = existingSubscription || await db
       .select()
       .from(subscriptions)
@@ -272,17 +272,25 @@ export const PUT: APIRoute = async (context) => {
       });
     }
 
+    // Older workers sent isSafari=false on refresh, even with an Apple endpoint.
+    const isSafari = isApplePushEndpoint(subscriptionEndpoint) || body.isSafari === true ||
+      (body.isSafari === undefined && existingSubscription?.isSafari === true);
+
     if (existingSubscription) {
+      const changedEndpoint = parseStoredSubscriptionEndpoint(existingSubscription.subscription) !== subscriptionEndpoint;
       logger.debug('Updating existing subscription:', { userEmail, deviceFingerprint, isSafari });
       const result = await db
         .update(subscriptions)
         .set({
           deviceFingerprint,
           subscription: JSON.stringify(subscription),
-          isSafari: isSafari,
+          isSafari,
           lastSeenAt: new Date(),
-          failureCount: 0,
-          lastStatusCode: null,
+          // A successful heartbeat says nothing about provider acceptance.
+          ...(changedEndpoint && {
+            failureCount: 0, lastStatusCode: null, lastFailureAt: null, lastSuccessAt: null,
+            noAckCount: 0, lastNoAckAt: null, lastAckAt: null,
+          }),
           ...barkFallbackConfig,
           updatedAt: new Date(),
         })
@@ -306,7 +314,7 @@ export const PUT: APIRoute = async (context) => {
           userEmail,
           deviceFingerprint,
           subscription: JSON.stringify(subscription),
-          isSafari: isSafari,
+          isSafari,
           lastSeenAt: new Date(),
           ...barkFallbackConfig,
         })

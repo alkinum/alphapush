@@ -183,7 +183,7 @@ export const POST: APIRoute = async ({ request }) => {
     }
 
     const db = getDb(env.DB);
-    const pushService = new PushService(db, env);
+    const pushService = new PushService(db, env, new URL(request.url).origin);
     const notificationService = new NotificationService(db);
 
     // Validate push token

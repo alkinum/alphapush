@@ -2,7 +2,7 @@ import { signIn, signOut } from '@/lib/auth/client';
 import { toast } from '@/components/ui/sonner/use-toast';
 import { getCombinedFingerprint } from '@/utils/fingerprint';
 import { StreamErrorCode } from '@/types/stream';
-import { isSafari } from '@/lib/utils';
+import type { Notification as InboxNotification } from '@/types/notification';
 
 // Constants
 const FINGERPRINTS_STORAGE_KEY = 'userFingerprints';
@@ -10,7 +10,6 @@ const VAPID_KEY_STORAGE_KEY = 'vapidPublicKey';
 const PUSH_TOKEN_STORAGE_KEY = 'pushToken';
 const SUBSCRIPTION_HEALTH_STORAGE_KEY = 'pushSubscriptionHealthCheckAt';
 const SUBSCRIPTION_HEALTH_INTERVAL_MS = 60 * 60 * 1000;
-const SUBSCRIPTION_EXPIRY_REFRESH_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000;
 
 // State
 let vapidPublicKey: string | null = null;
@@ -152,7 +151,7 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 /**
  * Helper function to convert base64 string to Uint8Array for VAPID key
  */
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/');
 
@@ -191,28 +190,26 @@ function getSubscriptionRefreshReason(subscription: PushSubscription, publicKey:
     return 'application server key mismatch';
   }
 
-  if (
-    typeof subscription.expirationTime === 'number' &&
-    subscription.expirationTime - Date.now() < SUBSCRIPTION_EXPIRY_REFRESH_THRESHOLD_MS
-  ) {
-    return 'subscription is expired or expiring soon';
+  // The browser may refresh a live subscription itself. Unsubscribing early
+  // leaves the device unreachable if the replacement cannot be registered.
+  if (typeof subscription.expirationTime === 'number' && subscription.expirationTime <= Date.now()) {
+    return 'subscription is expired';
   }
 
   return null;
 }
 
-/**
- * Check if Safari supports declarative web push (window.pushManager)
- */
-function supportsSafariDeclarativePush(): boolean {
-  return isSafari() && 'pushManager' in window && 'subscribe' in (window as any).pushManager;
+function getWindowPushManager(): PushManager | undefined {
+  // Home Screen apps need not include Safari in their user agent.
+  const manager = (window as Window & { pushManager?: PushManager }).pushManager;
+  return typeof manager?.subscribe === 'function' && typeof manager.getSubscription === 'function'
+    ? manager
+    : undefined;
 }
 
 async function getActiveWebPushSubscription(): Promise<PushSubscription | null> {
-  if (supportsSafariDeclarativePush()) {
-    const safariPushManager = (window as any).pushManager;
-    return await safariPushManager.getSubscription();
-  }
+  const manager = getWindowPushManager();
+  if (manager) return manager.getSubscription();
 
   if ('serviceWorker' in navigator && 'PushManager' in window) {
     const registration = await navigator.serviceWorker.getRegistration();
@@ -244,27 +241,8 @@ export async function unsubscribeWebPush(
   options: { silent?: boolean } = {}
 ): Promise<boolean> {
   try {
-    let subscription: PushSubscription | null = null;
-
-    // Handle Safari declarative push
-    if (supportsSafariDeclarativePush()) {
-      subscription = await getActiveWebPushSubscription();
-
-      if (subscription) {
-        await subscription.unsubscribe();
-        console.debug('Unsubscribed from Safari push subscription in browser');
-      }
-    }
-    // Handle service worker-based push
-    else if ('serviceWorker' in navigator && 'PushManager' in window) {
-      subscription = await getActiveWebPushSubscription();
-
-      // If we have an active subscription, unsubscribe from it
-      if (subscription) {
-        await subscription.unsubscribe();
-        console.debug('Unsubscribed from push subscription in browser');
-      }
-    }
+    const subscription = await getActiveWebPushSubscription();
+    await subscription?.unsubscribe();
 
     // If we have a fingerprint to unsubscribe, delete it from the server
     if (fingerprintToUnsubscribe) {
@@ -312,65 +290,6 @@ export async function unsubscribeWebPush(
 }
 
 /**
- * Handle fingerprint changes and update subscription
- */
-async function handleFingerprintChange(userEmail: string, newFingerprint: string): Promise<boolean> {
-  // If fingerprint hasn't changed, just return true
-  if (getUserFingerprint(userEmail) === newFingerprint) {
-    return true;
-  }
-
-  console.debug(`Fingerprint changed for user ${userEmail}, updating subscription...`);
-
-  try {
-    // Get current subscription
-    let subscription: PushSubscription | null = null;
-
-    if (supportsSafariDeclarativePush()) {
-      const safariPushManager = (window as any).pushManager;
-      subscription = await safariPushManager.getSubscription();
-    } else if ('serviceWorker' in navigator && 'PushManager' in window) {
-      const registration = await navigator.serviceWorker.ready;
-      subscription = await registration.pushManager.getSubscription();
-    }
-
-    if (!subscription) {
-      console.debug('No active subscription found, initializing web push...');
-      return await initializeWebPush(true);
-    }
-
-    // Update subscription with new fingerprint using PUT method
-    const response = await fetch('/api/subscription', {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        subscription,
-        deviceFingerprint: newFingerprint,
-        isSafari: supportsSafariDeclarativePush(),
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to update subscription on server: ${response.status} ${response.statusText}`);
-    }
-
-    saveUserFingerprint(userEmail, newFingerprint);
-    console.debug('Subscription updated successfully with new fingerprint');
-    return true;
-  } catch (error) {
-    console.error('Failed to handle fingerprint change:', error);
-    toast({
-      title: 'Error',
-      description: 'Failed to update subscription. Please reload the app.',
-      variant: 'destructive',
-    });
-    return false;
-  }
-}
-
-/**
  * Subscribe to web push notifications
  * Compares application server keys and unsubscribes if keys don't match
  * Registers the subscription with the server using PUT method
@@ -384,74 +303,27 @@ export async function subscribeWebPush(publicKey: string, options: { silent?: bo
       throw new Error('User email not found');
     }
 
-    // Get and validate fingerprint
     const newFingerprint = await getCombinedFingerprint(userEmail);
-    let subscription: PushSubscription | null = null;
-    let oldEndpoint: string | undefined;
+    const windowManager = getWindowPushManager();
+    const manager = windowManager ?? (
+      'serviceWorker' in navigator && 'PushManager' in window
+        ? (await navigator.serviceWorker.ready).pushManager
+        : undefined
+    );
+    if (!manager) throw new Error('Push notifications are not supported in this browser');
 
-    // Handle Safari declarative push (window.pushManager)
-    if (supportsSafariDeclarativePush()) {
-      console.debug('Using Safari declarative web push');
-      const safariPushManager = (window as any).pushManager;
-
-      // Check for existing subscription
-      subscription = await safariPushManager.getSubscription();
-
-      if (subscription) {
-        oldEndpoint = subscription.endpoint;
-        const refreshReason = getSubscriptionRefreshReason(subscription, publicKey);
-
-        if (refreshReason) {
-          console.debug(`Refreshing Safari push subscription: ${refreshReason}`);
-          await subscription.unsubscribe();
-          subscription = null;
-        }
-      }
-
-      // Subscribe only if there's no valid subscription
-      if (!subscription) {
-        console.debug('Creating new Safari push subscription');
-        const applicationServerKey = urlBase64ToUint8Array(publicKey);
-
-        subscription = await safariPushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: applicationServerKey,
-        });
-      } else {
-        console.debug('Using existing Safari push subscription');
-      }
+    let subscription = await manager.getSubscription();
+    const oldEndpoint = subscription?.endpoint;
+    if (subscription && getSubscriptionRefreshReason(subscription, publicKey)) {
+      await subscription.unsubscribe();
+      subscription = null;
     }
-    // Handle service worker-based push
-    else if ('serviceWorker' in navigator && 'PushManager' in window) {
-      console.debug('Using service worker-based web push');
-      const registration = await navigator.serviceWorker.ready;
 
-      // Check for existing subscription
-      subscription = await registration.pushManager.getSubscription();
-
-      if (subscription) {
-        oldEndpoint = subscription.endpoint;
-        const refreshReason = getSubscriptionRefreshReason(subscription, publicKey);
-
-        if (refreshReason) {
-          console.debug(`Refreshing push subscription: ${refreshReason}`);
-          await subscription.unsubscribe();
-          subscription = null;
-        }
-      }
-
-      // Subscribe only if there's no valid subscription
-      if (!subscription) {
-        console.debug('Creating new push subscription');
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: publicKey,
-        });
-      } else {
-        console.debug('Using existing push subscription');
-      }
-    } else {
-      throw new Error('Push notifications are not supported in this browser');
+    if (!subscription) {
+      subscription = await manager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: windowManager ? urlBase64ToUint8Array(publicKey) : publicKey,
+      });
     }
 
     // Send subscription details to server using PUT method
@@ -464,7 +336,7 @@ export async function subscribeWebPush(publicKey: string, options: { silent?: bo
         subscription,
         deviceFingerprint: newFingerprint,
         oldEndpoint,
-        isSafari: supportsSafariDeclarativePush(),
+        isSafari: !!windowManager,
       }),
     });
 
@@ -620,27 +492,10 @@ export async function handleSSEConnectionError(error: string, code: StreamErrorC
   if (code === StreamErrorCode.INVALID_FINGERPRINT) {
     console.debug('Invalid fingerprint detected, re-registering subscription...');
 
-    const userEmail = document.body.getAttribute('data-user-email');
-    if (!userEmail) {
-      console.error('User email not found, cannot re-register subscription');
-      return;
-    }
-
-    try {
-      const newFingerprint = await getCombinedFingerprint(userEmail);
-      const success = await handleFingerprintChange(userEmail, newFingerprint);
-
-      if (success) {
-        console.debug('Subscription re-registered successfully, reconnecting SSE...');
-        document.dispatchEvent(new CustomEvent('reconnectSSE'));
-      }
-    } catch (error) {
-      console.error('Failed to re-register subscription:', error);
-      toast({
-        title: 'Connection Error',
-        description: 'Failed to reconnect to notification service. Please reload the app.',
-        variant: 'destructive',
-      });
+    // A stable local fingerprint can outlive a deleted server subscription.
+    // Re-register it before reconnecting to avoid repeatedly sending an invalid ID.
+    if (isCurrentUserLoggedIn() && await initializeWebPush(true, { silent: true })) {
+      document.dispatchEvent(new CustomEvent('reconnectSSE'));
     }
   }
 }
@@ -667,11 +522,22 @@ export function registerServiceWorker(): void {
     });
 
     if (!serviceWorkerMessageListenerRegistered) {
-      navigator.serviceWorker.addEventListener('message', (event) => {
-        if (event.data?.type === 'alphapush:push-received' && event.data.notification) {
+      navigator.serviceWorker.addEventListener('message', async (event) => {
+        const id = event.data?.notification?.id;
+        if (event.data?.type !== 'alphapush:push-received' || !id || !isCurrentUserLoggedIn()) return;
+
+        try {
+          // A push only contains routing metadata. Inserting it directly would
+          // hide the complete inbox item when SSE delivers the same ID later.
+          const response = await fetch(`/api/notifications?id=${encodeURIComponent(id)}`, { credentials: 'include' });
+          if (!response.ok) return;
+          const { notification } = await response.json() as { notification?: InboxNotification };
+          if (!notification || notification.id !== id || notification.userEmail !== document.body.dataset.userEmail) return;
           document.dispatchEvent(new CustomEvent('alphapush:new-notification', {
-            detail: { notification: event.data.notification, source: 'service-worker' },
+            detail: { notification, source: 'service-worker' },
           }));
+        } catch (error) {
+          console.debug('Failed to refresh the pushed inbox item:', error);
         }
       });
       serviceWorkerMessageListenerRegistered = true;

@@ -68,6 +68,7 @@ test('push transport retries transient failures and respects permanent errors an
   let calls = 0;
   let builtMessage;
   const { WebPushService } = loadTS('src/services/webPushService.ts', {
+    '@/utils/applePush': loadTS('src/utils/applePush.ts'),
     '@block65/webcrypto-web-push': { buildPushPayload: async message => { builtMessage = message; return { method: 'POST', headers: {}, body: 'encrypted' }; } },
   }, { setTimeout: callback => { callback(); return 0; }, fetch: async () => { calls++; const result = responses.shift(); if (result instanceof Error) throw result; return result; } });
   const service = new WebPushService('public', 'private', 'mailto:test@example.com');
@@ -152,6 +153,7 @@ test('display then open receipts preserve timestamps and late fallback cannot ov
   const { DeliveryRetryService } = loadTS('src/services/deliveryRetryService.ts', {
     'drizzle-orm': orm, '@/db': {}, '@/schema': schema,
     '@/services/barkFallbackService': {}, '@/services/notificationService': {},
+    '@/utils/applePush': loadTS('src/utils/applePush.ts'),
   }, { Date });
   const email = 'test@example.com';
   db.insert(schema.pushNotifications).values({ id: 'notification', userEmail: email, content: 'test' }).run();
@@ -401,6 +403,7 @@ test('Safari relative links preserve receipt identifiers and webhook protocols a
     ...modules, '@paralleldrive/cuid2': { createId: () => crypto.randomUUID() },
     '@/services/webPushService': {}, '@/services/subscriptionService': {}, '@/services/approvalProcessService': {},
     '@/services/deliveryRetryService': {}, '@/services/streamService': { StreamService: class {} }, '@/utils/network': network,
+    '@/utils/applePush': loadTS('src/utils/applePush.ts'),
   });
   const service = new PushService(db, { APP_URL: 'https://app.example' });
   for (const type of ['message', 'approval-process']) {
@@ -488,4 +491,129 @@ test('standard push keeps filter IDs and ISO timestamps allow direct approval wi
   assert.equal(approvalCalls, 2);
   const url = new URL(opened[0]);
   for (const [key, value] of Object.entries({ notificationId: 'notification', subscriptionId: 'subscription', attemptId: 'attempt', receiptToken: 'receipt' })) assert.equal(url.searchParams.get(key), value);
+});
+
+function pushFixture(t, send, overrides = {}) {
+  const { modules, db, schema } = notificationDatabase(t);
+  const applePush = loadTS('src/utils/applePush.ts');
+  const user = { email: 'user@example.invalid' };
+  const body = { id: 'message', title: 'Alpha', userEmail: user.email, content: 'Test' };
+  const endpoint = 'https://web.push.apple.com/sample';
+  const row = {
+    userEmail: user.email, deviceFingerprint: 'fingerprint', isSafari: false,
+    subscription: JSON.stringify({ endpoint, keys: { p256dh: 'stub', auth: 'stub' } }),
+    ...overrides,
+  };
+  db.insert(schema.pushNotifications).values(body).run();
+  db.insert(schema.subscriptions).values({ ...row, id: 'sub' }).run();
+  const fallback = [];
+  const retry = loadTS('src/services/deliveryRetryService.ts', {
+    ...modules, '@/utils/applePush': applePush,
+    '@/services/barkFallbackService': { BarkFallbackService: class {
+      async sendToTarget(_, message) { fallback.push(message.id); return { sent: true }; }
+    } },
+  }, { Date });
+  const { PushService, MAX_MESSAGE_SIZE } = loadTS('src/services/pushService.ts', {
+    ...modules, '@/utils/applePush': applePush, '@/utils/network': loadTS('src/utils/network.ts'),
+    '@paralleldrive/cuid2': { createId: () => crypto.randomUUID() },
+    '@/services/approvalProcessService': {}, '@/services/deliveryRetryService': retry,
+    '@/services/subscriptionService': loadTS('src/services/subscriptionService.ts', modules),
+    '@/services/streamService': { StreamService: class { async sendNewNotificationEvent() {} } },
+    '@/services/webPushService': { WebPushService: class { sendNotification = send; } },
+  }, { Date, Error });
+  const service = new PushService(db, {}, 'https://app.example');
+  return {
+    db, schema, row, body, fallback, MAX_MESSAGE_SIZE, service,
+    dispatch: (message = body, options = {}) => service.sendPushNotifications(user, message, options),
+    attempts: () => db.select().from(schema.pushDeliveryAttempts).all(),
+  };
+}
+
+test('legacy Apple rows get one declarative notification per distinct endpoint, even across duplicate registrations', async t => {
+  const sent = [];
+  const { db, schema, row, body, dispatch, attempts, MAX_MESSAGE_SIZE } = pushFixture(t,
+    async (subscription, message, options) => sent.push({ subscription, message, options }));
+  const other = { ...JSON.parse(row.subscription), endpoint: 'https://push.example/test' };
+  db.insert(schema.subscriptions).values([
+    { ...row, id: 'old', updatedAt: new Date(0) },
+    { ...row, id: 'other', subscription: JSON.stringify(other) },
+  ]).run();
+  const result = await dispatch({ ...body, subtitle: 'shared' }, { badgeCount: 0 });
+  assert.equal(result.successfulPushes, 2);
+  assert.equal(attempts().length, 2);
+  const apple = sent.find(s => s.subscription.endpoint !== other.endpoint);
+  assert.ok(Buffer.byteLength(apple.message) <= MAX_MESSAGE_SIZE);
+  const { web_push, mutable, app_badge, notification } = JSON.parse(apple.message);
+  assert.equal(web_push, 8030);
+  assert.equal(mutable, true);
+  assert.equal(app_badge, '0');
+  assert.equal(notification.app_badge, '0');
+  assert.equal(notification.mutable, true);
+  assert.equal(notification.tag, body.id);
+  assert.equal(apple.options.topic, body.id);
+  assert.equal(notification.data.subscriptionId, 'sub');
+  const attempt = attempts().find(a => a.subscriptionId === 'sub');
+  assert.equal(attempt.status, 'accepted');
+  assert.equal(attempt.ackedAt, null);
+  assert.equal(notification.data.receiptToken, attempt.receiptToken);
+  assert.equal(new URL(notification.navigate).searchParams.get('attemptId'), attempt.id);
+  assert.equal(JSON.parse(sent.find(s => s !== apple).message).id, body.id);
+});
+
+test('Apple previews stay within the encrypted transport budget and protect credentials from external destinations', t => {
+  const { service, body, MAX_MESSAGE_SIZE } = pushFixture(t);
+  const options = { receiptToken: 'receipt', subscriptionId: 'sub', attemptId: 'attempt',
+    approvalId: 'approval', tempAccessToken: 'temporary' };
+  const external = 'https://app.example.attacker.invalid/redirect';
+  const long = '通知🎵"\\'.repeat(1000);
+  for (const type of ['message', 'approval-process', 'encrypted']) {
+    for (const content of ['Short', long]) {
+      const payload = service.formatSafariMessage({ ...body, content, type, navigate_url: external, extraInfo: '{"nonce":"test"}' }, options);
+      assert.ok(Buffer.byteLength(payload) <= MAX_MESSAGE_SIZE);
+      const { notification } = JSON.parse(payload);
+      assert.equal(notification.data.id, body.id);
+      assert.equal(notification.data.attemptId, options.attemptId);
+      if (type === 'encrypted') {
+        assert.ok(!notification.body.includes(content));
+        assert.equal(notification.data.content, content === long ? undefined : content);
+      } else if (content === long) {
+        assert.ok(notification.body.endsWith('…'));
+        assert.ok(notification.body.isWellFormed());
+        assert.ok(long.startsWith(notification.body.slice(0, -1)));
+      }
+      for (const link of [notification.navigate, ...notification.actions.map(a => a.navigate)]) {
+        const url = new URL(link);
+        assert.equal(url.origin, 'https://app.example');
+        assert.equal(url.searchParams.get('receiptToken'), options.receiptToken);
+        assert.ok(!link.includes('temporary') && !link.includes('attacker') && !link.includes('nonce'));
+      }
+    }
+  }
+});
+
+test('Apple transport ambiguity cannot trigger implicit Bark, while a definite rejection permits fallback', async t => {
+  for (const deliveryUnknown of [true, false]) {
+    const { dispatch, attempts, fallback } = pushFixture(t, async () => {
+      throw Object.assign(new Error('refused'), { statusCode: 400, deliveryUnknown });
+    }, { barkFallbackEnabled: true, barkDeviceKey: 'device' });
+    await dispatch();
+    assert.equal(attempts()[0].status, deliveryUnknown ? 'unconfirmed' : 'fallback_sent');
+    assert.equal(fallback.length, deliveryUnknown ? 0 : 1);
+  }
+});
+
+test('Apple rejection preserves safe diagnostics and a late 410 cannot remove a renewed subscription', async t => {
+  const { dispatch, db, schema, attempts } = pushFixture(t, async () => {
+    throw Object.assign(new Error('bad request'), { statusCode: 400, providerReason: 'BadWebPushRequest' });
+  });
+  assert.equal((await dispatch()).success, false);
+  assert.equal(attempts()[0].fallbackReason, '400/BadWebPushRequest');
+  assert.equal(db.select().from(schema.subscriptions).get().lastStatusCode, 400);
+
+  const renewed = pushFixture(t, async () => {
+    renewed.db.update(renewed.schema.subscriptions).set({ subscription: 'replacement' }).run();
+    throw Object.assign(new Error('gone'), { statusCode: 410 });
+  });
+  await renewed.dispatch();
+  assert.equal(renewed.db.select().from(renewed.schema.subscriptions).get().subscription, 'replacement');
 });

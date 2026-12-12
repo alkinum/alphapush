@@ -633,7 +633,7 @@ defineExpose({ openSettings });
               <div class="flex items-center justify-between gap-4">
                 <div class="space-y-0.5">
                   <Label for="bark-fallback-enabled">Bark fallback</Label>
-                  <p class="text-xs text-muted-foreground">Forward to Bark when Web Push has no successful delivery</p>
+                  <p class="text-xs text-muted-foreground">Send to Bark if Web Push fails. On Apple devices, a missing receipt alone won’t trigger Bark.</p>
                 </div>
                 <Switch
                   id="bark-fallback-enabled"
@@ -678,7 +678,7 @@ defineExpose({ openSettings });
               <div class="flex items-center justify-between gap-4">
                 <div class="space-y-0.5">
                   <Label for="bark-fallback-always">Always send to Bark</Label>
-                  <p class="text-xs text-muted-foreground">Use Bark as a parallel channel for every notification</p>
+                  <p class="text-xs text-muted-foreground">Send every notification through both channels. You may receive two alerts.</p>
                 </div>
                 <Switch
                   id="bark-fallback-always"

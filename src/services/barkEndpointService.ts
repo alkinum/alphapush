@@ -24,8 +24,8 @@ export class BarkEndpointService {
   private pushService: PushService;
   private notificationService: NotificationService;
 
-  constructor(db: ReturnType<typeof getDb>, env: PushServiceEnv) {
-    this.pushService = new PushService(db, env);
+  constructor(db: ReturnType<typeof getDb>, env: PushServiceEnv, requestOrigin: string) {
+    this.pushService = new PushService(db, env, requestOrigin);
     this.notificationService = new NotificationService(db);
   }
 
@@ -154,4 +154,4 @@ export class BarkEndpointService {
 
     return hasExtra ? JSON.stringify(extraInfo) : null;
   }
-} 
+}

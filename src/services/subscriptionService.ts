@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { subscriptions } from '@/schema';
 import type { D1Database } from '@cloudflare/workers-types';
@@ -12,12 +12,12 @@ export class SubscriptionService {
     logger.debug('SubscriptionService initialized');
   }
 
-  async deleteSubscriptionById(id: string): Promise<boolean> {
+  async deleteSubscriptionById(id: string, snapshot: string): Promise<boolean> {
     try {
       logger.debug(`Attempting to delete subscription with ID: ${id}`);
       const result = await this.db
         .delete(subscriptions)
-        .where(eq(subscriptions.id, id))
+        .where(and(eq(subscriptions.id, id), eq(subscriptions.subscription, snapshot)))
         .returning({ deletedId: subscriptions.id })
         .get();
 

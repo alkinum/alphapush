@@ -4,6 +4,7 @@ import { pushDeliveryAttempts, pushNotifications, subscriptions } from '@/schema
 import { BarkFallbackService } from '@/services/barkFallbackService';
 import { NotificationService } from '@/services/notificationService';
 import type { Notification } from '@/types/notification';
+import { isApplePushSubscription } from '@/utils/applePush';
 
 export type DeliveryAckEvent = 'displayed' | 'opened';
 
@@ -156,10 +157,9 @@ export class DeliveryRetryService {
   }
 
   async shouldSendImmediateFallback(subscription: typeof subscriptions.$inferSelect): Promise<boolean> {
-    return !!subscription.barkFallbackEnabled &&
-      !!subscription.barkDeviceKey &&
-      (subscription.barkFallbackAlways === true ||
-        (subscription.noAckCount || 0) >= this.noAckFailureThreshold);
+    if (!subscription.barkFallbackEnabled || !subscription.barkDeviceKey) return false;
+    if (subscription.barkFallbackAlways) return true;
+    return !isApplePushSubscription(subscription) && (subscription.noAckCount || 0) >= this.noAckFailureThreshold;
   }
 
   async sendFallbackForAttempt(
@@ -261,6 +261,14 @@ export class DeliveryRetryService {
 
       if (!subscription) {
         await this.updateAttemptFallbackResult(attempt.id, 'subscription-missing', false, 'Subscription not found');
+        skipped += 1;
+        continue;
+      }
+
+      // Apple can display a declarative notification without running the worker.
+      // Stop automatic retries but allow a later display or open receipt to confirm it.
+      if (isApplePushSubscription(subscription)) {
+        await this.markAttemptTerminal(attempt.id, 'unconfirmed');
         skipped += 1;
         continue;
       }

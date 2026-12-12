@@ -1,26 +1,56 @@
 import { buildPushPayload, type PushSubscription, type PushMessage, type VapidKeys } from '@block65/webcrypto-web-push';
+import { isApplePushEndpoint } from '@/utils/applePush';
 
 const DEFAULT_PUSH_TTL_SECONDS = 60 * 60 * 24 * 28;
-const MAX_PUSH_ERROR_BODY_LENGTH = 500;
 const MAX_ATTEMPTS = 3;
 const REQUEST_TIMEOUT_MS = 8000;
 const MAX_RETRY_DELAY_MS = 2000;
 
+// VAPID tokens issued by the builder expire in 12 hours. Reuse the same
+// authorization across Worker isolates, with ample margin before expiry.
+const APPLE_AUTH_TTL_SECONDS = 6 * 60 * 60;
+const APPLE_REASONS = new Set([
+  'BadTtl', 'BadUrgency', 'BadWebPushRequest', 'BadWebPushTopic', 'VapidPkHashMismatch',
+  'IdleTimeout', 'BadAuthorizationHeader', 'BadJwtToken', 'BadVapidPublicKey', 'BadPath',
+  'MethodNotAllowed', 'PayloadTooLarge', 'TooManyRequests', 'InternalServerError', 'ServiceUnavailable',
+]);
+
+export interface PushAuthCache {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options: { expirationTtl: number }): Promise<void>;
+}
+
 export interface WebPushHttpError extends Error {
   statusCode: number;
   statusText: string;
-  responseBody?: string;
+  providerReason?: string;
+  deliveryUnknown?: boolean;
 }
 
 export class WebPushService {
   private vapid: VapidKeys;
 
-  constructor(vapidPublicKey: string, vapidPrivateKey: string, vapidSubject: string) {
+  constructor(vapidPublicKey: string, vapidPrivateKey: string, vapidSubject: string, private readonly cache?: PushAuthCache) {
     this.vapid = {
       publicKey: vapidPublicKey,
       privateKey: vapidPrivateKey,
       subject: vapidSubject,
     };
+  }
+
+  private async appleAuthorization(endpoint: string, fresh: string): Promise<string> {
+    if (!this.cache) return fresh;
+    try {
+      const identity = JSON.stringify([new URL(endpoint).origin, this.vapid.publicKey, this.vapid.subject]);
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+      const key = 'webpush:vapid:' + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+      const existing = await this.cache.get(key);
+      if (existing) return existing;
+      await this.cache.put(key, fresh, { expirationTtl: APPLE_AUTH_TTL_SECONDS });
+    } catch {
+      // A cache outage must not block the already signed request.
+    }
+    return fresh;
   }
 
   async sendNotification(subscription: PushSubscription, message: string, options?: PushMessage['options']) {
@@ -31,6 +61,12 @@ export class WebPushService {
 
     const payload = await buildPushPayload(pushMessage, subscription, this.vapid);
 
+    const apple = isApplePushEndpoint(subscription.endpoint);
+    if (apple) {
+      payload.headers.authorization = await this.appleAuthorization(subscription.endpoint, payload.headers.authorization);
+    }
+
+    let deliveryUnknown = false;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       let response: Response;
       try {
@@ -38,10 +74,17 @@ export class WebPushService {
           method: payload.method,
           headers: payload.headers,
           body: payload.body as BodyInit,
+          // A redirect must not forward the signed request to a different host.
+          redirect: 'manual',
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
-      } catch (error) {
-        if (attempt === MAX_ATTEMPTS - 1) throw error;
+      } catch {
+        // A timeout may follow acceptance. Never infer a definite failure from
+        // a later rejection of a retry for the same delivery.
+        deliveryUnknown = true;
+        if (attempt === MAX_ATTEMPTS - 1) {
+          throw Object.assign(new Error('Web Push delivery could not be confirmed'), { deliveryUnknown });
+        }
         await waitBeforeRetry(attempt);
         continue;
       }
@@ -55,13 +98,15 @@ export class WebPushService {
       }
 
       if (!response.ok) {
-        const responseBody = await readResponseBody(response);
+        const providerReason = apple ? await readAppleReason(response) : undefined;
+        if (!apple) await response.body?.cancel();
         const statusText = response.statusText || 'Unknown status';
-        const bodySuffix = responseBody ? `: ${responseBody}` : '';
+        const bodySuffix = providerReason ? `: ${providerReason}` : '';
         const error = new Error(`Web Push endpoint returned ${response.status} ${statusText}${bodySuffix}`) as WebPushHttpError;
         error.statusCode = response.status;
         error.statusText = statusText;
-        error.responseBody = responseBody;
+        error.providerReason = providerReason;
+        error.deliveryUnknown = deliveryUnknown;
         throw error;
       }
 
@@ -83,16 +128,10 @@ async function waitBeforeRetry(attempt: number, minimum = 0): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, delay));
 }
 
-async function readResponseBody(response: Response): Promise<string | undefined> {
+async function readAppleReason(response: Response): Promise<string | undefined> {
   try {
-    const body = (await response.text()).trim();
-    if (!body) {
-      return undefined;
-    }
-
-    return body.length > MAX_PUSH_ERROR_BODY_LENGTH
-      ? `${body.slice(0, MAX_PUSH_ERROR_BODY_LENGTH)}...`
-      : body;
+    const { reason } = await response.json() as { reason?: unknown };
+    return typeof reason === 'string' && APPLE_REASONS.has(reason) ? reason : undefined;
   } catch {
     return undefined;
   }

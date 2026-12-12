@@ -8,11 +8,13 @@ const DB_VERSION = 1;
 const RECEIPT_CACHE = 'alphapush-delivery-receipts-v1';
 const RECEIPT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 let receiptFlushPromise = null;
+const activeReceipts = new Set();
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
 
+    request.onblocked = () => reject(new Error('Encryption database upgrade is blocked'));
     request.onerror = () => reject(request.error);
     request.onsuccess = () => resolve(request.result);
 
@@ -124,6 +126,7 @@ self.addEventListener('push', function (event) {
   event.waitUntil(
     handlePushEvent(event).catch(async (error) => {
       console.error('Unhandled push event error:', error);
+      if (event.notification) return; // Let the browser display its proposed notification.
       try {
         await showFallbackNotification({});
       } catch (fallbackError) {
@@ -139,27 +142,19 @@ self.addEventListener('pushsubscriptionchange', function (event) {
 
 async function handlePushSubscriptionChange(event) {
   try {
-    const keyResponse = await fetch('/api/vapid-keys', {
-      method: 'GET',
-      credentials: 'include',
-    });
+    if (self.Notification && self.Notification.permission !== 'granted') return;
+    let subscription = event.newSubscription;
+    if (!subscription) {
+      const keyResponse = await fetch('/api/vapid-keys', { credentials: 'include' });
+      if (!keyResponse.ok) throw new Error(`Failed to fetch VAPID key: ${keyResponse.status}`);
+      const { publicKey } = await keyResponse.json();
+      if (!publicKey) throw new Error('Missing VAPID public key');
 
-    if (!keyResponse.ok) {
-      throw new Error(`Failed to fetch VAPID key: ${keyResponse.status}`);
-    }
-
-    const keyData = await keyResponse.json();
-    if (!keyData.publicKey) {
-      throw new Error('Missing VAPID public key');
-    }
-
-    const applicationServerKey = urlBase64ToUint8Array(keyData.publicKey);
-    const subscription =
-      event.newSubscription ||
-      (await self.registration.pushManager.subscribe({
+      subscription = await self.registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey,
-      }));
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    }
 
     const response = await fetch('/api/subscription', {
       method: 'PUT',
@@ -169,8 +164,8 @@ async function handlePushSubscriptionChange(event) {
       },
       body: JSON.stringify({
         subscription,
+        // Only the page can detect window.pushManager. Retain the previous capability.
         oldEndpoint: event.oldSubscription?.endpoint,
-        isSafari: false,
       }),
     });
 
@@ -191,11 +186,12 @@ async function handlePushEvent(event) {
     data = parsePushPayload(event);
   } catch (error) {
     console.error('Failed to parse push payload:', error);
+    if (event.notification) return;
     await showFallbackNotification({});
     return;
   }
 
-  let options = {
+  const options = {
     // Repeated transport attempts replace the same notification.
     tag: data.id || undefined,
     body: data.body || data.content || 'Open AlphaPush to view this notification.',
@@ -217,24 +213,38 @@ async function handlePushEvent(event) {
     },
   };
 
-  try {
-    if (data.type === 'encrypted') {
-      try {
-        const extraInfo = data.extraInfo ? JSON.parse(data.extraInfo) : {};
-        const nonce = extraInfo.nonce;
-        if (!nonce) {
-          throw new Error('Nonce not found in extra info');
-        }
-        const decryptedContent = await decryptMessage(data.content, nonce);
-        options.body = decryptedContent;
+  if (event.notification) {
+    // WebKit rejects a mutable replacement unless it has a valid navigate URL.
+    // Preserve the same-origin open receipt even if no notificationclick runs.
+    let target = new URL('/', self.location.origin);
+    try {
+      const proposed = new URL(event.notification.navigate);
+      if (proposed.origin !== 'null' && proposed.origin === self.location.origin &&
+          proposed.protocol === target.protocol && !proposed.username && !proposed.password) {
+        target = proposed;
+      }
+    } catch { /* Older proposals may not expose the destination. */ }
+    setSearchParamIfPresent(target, 'notificationId', data.id);
+    setSearchParamIfPresent(target, 'subscriptionId', data.subscriptionId);
+    setSearchParamIfPresent(target, 'attemptId', data.attemptId);
+    setSearchParamIfPresent(target, 'receiptToken', data.receiptToken);
+    options.navigate = target.href;
+  }
 
-        // If there's no title but we have decrypted content, store it for title generation
-        if (!data.title) {
-          data.decryptedContent = decryptedContent;
+  try {
+    if (data.type === 'encrypted' || data.isEncrypted) {
+      // Compact payloads intentionally omit ciphertext and nonce.
+      options.body = 'Open AlphaPush to read this encrypted message.';
+      if (data.content && data.extraInfo) {
+        try {
+          const extraInfo = typeof data.extraInfo === 'string' ? JSON.parse(data.extraInfo) : data.extraInfo;
+          if (extraInfo?.nonce) {
+            options.body = await decryptMessage(data.content, extraInfo.nonce);
+            if (!data.title) data.decryptedContent = options.body;
+          }
+        } catch (error) {
+          console.error('Decryption failed:', error);
         }
-      } catch (error) {
-        console.error('Decryption failed:', error);
-        options.body = 'This is an encrypted notification. Please click the notification to view the details.';
       }
     }
 
@@ -252,35 +262,49 @@ async function handlePushEvent(event) {
     await showNotificationWithReceipt(notificationTitle, options);
   } catch (error) {
     console.error('Failed to show push notification:', error);
+    if (event.notification) return;
     await showFallbackNotification(data);
   }
 }
 
 function parsePushPayload(event) {
-  if (!event.data) {
-    return {};
+  let payload = {};
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = parsed && typeof parsed === 'object' ? parsed : { body: String(parsed || '') };
+    } catch {
+      payload = { body: event.data.text() };
+    }
   }
 
-  try {
-    const parsed = event.data.json();
-    return parsed && typeof parsed === 'object' ? parsed : { body: String(parsed || '') };
-  } catch {
-    const text = event.data.text();
-    return text ? { body: text } : {};
-  }
+  // Mutable declarative push provides a Notification with null event.data.
+  // Older engines dispatch the entire JSON envelope as ordinary push data.
+  const envelope = payload.web_push === 8030 ? payload.notification : null;
+  const proposed = event.notification || envelope;
+  if (!proposed) return payload;
+
+  const data = { ...envelope?.data, ...proposed.data };
+  return {
+    ...data,
+    title: proposed.title || envelope?.title,
+    body: proposed.body || envelope?.body,
+    iconUrl: proposed.icon || envelope?.icon || data.iconUrl,
+    badgeCount: data.badgeCount ?? event.appBadge ?? payload.app_badge ?? proposed.app_badge ?? envelope?.app_badge,
+  };
 }
 
 // Helper function to generate a default title when none is provided
 function getDefaultTitle(data) {
   // For encrypted notifications, use decrypted content if available
-  if (data.type === 'encrypted' && data.decryptedContent) {
+  if ((data.type === 'encrypted' || data.isEncrypted) && data.decryptedContent) {
     const words = data.decryptedContent.split(' ');
     const preview = words.slice(0, 3).join(' ');
     return preview + (words.length > 3 ? '...' : '');
   }
 
   // If we have a body, use the first few words as the title
-  if (data.body) {
+  if (data.body && data.type !== 'encrypted' && !data.isEncrypted) {
     const words = data.body.split(' ');
     const preview = words.slice(0, 3).join(' ');
     return preview + (words.length > 3 ? '...' : '');
@@ -352,22 +376,26 @@ self.addEventListener('notificationclick', function (event) {
     setSearchParamIfPresent(url, 'action', event.action); // Add action to URL
   }
 
-  // Check if navigateUrl exists and use it instead of default URL
-  if (notificationData.navigateUrl) {
+  // Expired approval actions must return to the inbox for confirmation.
+  const target = notificationData.navigate_url || notificationData.navigateUrl;
+  if (target && (!event.action || event.action === 'detail')) {
     try {
-      // Validate if the URL is valid
-      const navigateUrl = new URL(notificationData.navigateUrl, self.location.origin);
-
-      // Check if the URL has a valid protocol (http or https)
-      if (navigateUrl.protocol === 'http:' || navigateUrl.protocol === 'https:') {
+      const navigateUrl = new URL(target, self.location.origin);
+      if (['http:', 'https:'].includes(navigateUrl.protocol) && !navigateUrl.username && !navigateUrl.password) {
+        // Older Safari payloads could attach AlphaPush credentials to the target.
+        if (navigateUrl.origin !== self.location.origin) {
+          for (const key of [...navigateUrl.searchParams.keys()]) {
+            if (/^(receiptToken|tempAccessToken|subscriptionId|attemptId|notificationId|extraInfo)$/i.test(key)) {
+              navigateUrl.searchParams.delete(key);
+            }
+          }
+        }
         event.notification.close();
         event.waitUntil(openWindowWithReceipt(navigateUrl.toString(), notificationData));
         return;
-      } else {
-        console.warn('Invalid URL protocol:', navigateUrl.protocol);
       }
-    } catch (error) {
-      console.warn('Invalid navigate URL:', notificationData.navigateUrl, error);
+    } catch {
+      console.warn('Ignoring invalid notification destination');
     }
   }
 
@@ -401,7 +429,8 @@ async function showNotificationWithReceipt(title, options) {
       options?.data?.attemptId,
       options?.data?.receiptToken,
     ),
-    flushDeliveryReceipts(),
+    // Avoid holding up the current push while replaying a long offline queue.
+    receiptFlushPromise ? undefined : flushDeliveryReceipts(4),
     updateBadgeFromPayload(options?.data),
     notifyOpenClients(options?.data),
   ]);
@@ -409,6 +438,7 @@ async function showNotificationWithReceipt(title, options) {
 
 async function showFallbackNotification(data) {
   await showNotificationWithReceipt('New notification', {
+    tag: data?.id || undefined,
     body: 'Open AlphaPush to view the latest notification.',
     icon: '/icons/icon-192x192.png?v=2',
     data: {
@@ -417,7 +447,12 @@ async function showFallbackNotification(data) {
       attemptId: data?.attemptId,
       receiptToken: data?.receiptToken,
       badgeCount: data?.badgeCount ?? data?.badge,
-      createdAt: Date.now(),
+      category: data?.categoryId || data?.category,
+      notification_group: data?.groupId || data?.notification_group,
+      navigateUrl: data?.navigate_url || data?.navigateUrl,
+      type: data?.type,
+      approvalId: data?.approvalId,
+      createdAt: data?.createdAt || Date.now(),
     },
   });
 }
@@ -452,43 +487,63 @@ async function sendReceipt(receipt) {
 async function reportDeliveryEvent(notificationId, eventType, subscriptionId, attemptId, receiptToken) {
   if (!notificationId) return;
   const receipt = { notificationId, subscriptionId, attemptId, receiptToken, event: eventType };
+  const key = new URL(`/__delivery-receipts/${encodeURIComponent(attemptId || notificationId)}/${eventType}`, self.location.origin).href;
+  if (activeReceipts.has(key)) return;
+  activeReceipts.add(key);
+  try {
+    await persistAndSendReceipt(key, receipt);
+  } finally {
+    activeReceipts.delete(key);
+  }
+}
+
+async function persistAndSendReceipt(key, receipt) {
   let cache;
-  let key;
   try {
     cache = await caches.open(RECEIPT_CACHE);
-    key = new URL(`/__delivery-receipts/${encodeURIComponent(attemptId || notificationId)}/${eventType}`, self.location.origin).href;
     // Persist before sending so termination or offline transitions do not lose the receipt.
     await cache.put(key, new Response(JSON.stringify({ receipt, queuedAt: Date.now() })));
   } catch (error) { console.debug('Unable to persist delivery receipt:', error); }
   try {
     if (await sendReceipt(receipt)) {
-      if (cache && key) await cache.delete(key);
+      if (cache) await cache.delete(key);
       return;
     }
   } catch (error) { console.debug('Delivery receipt queued for retry:', error); }
   try { await self.registration.sync?.register('alphapush-delivery-receipts'); } catch { /* Retry on the next app or push event. */ }
 }
 
-function flushDeliveryReceipts() {
+function flushDeliveryReceipts(limit = 100) {
   if (receiptFlushPromise) return receiptFlushPromise;
   receiptFlushPromise = (async () => {
     const cache = await caches.open(RECEIPT_CACHE);
-    const keys = await cache.keys();
-    const pending = [];
-    // Bound storage; receipts expire after seven days or the latest 100 entries.
-    for (const [index, key] of keys.entries()) {
-      const response = await cache.match(key);
-      const queued = response && await response.json();
-      if (!queued || index < keys.length - 100 || Date.now() - queued.queuedAt > RECEIPT_MAX_AGE_MS) {
-        await cache.delete(key); continue;
-      }
-      pending.push({ key, receipt: queued.receipt });
+    const keys = (await cache.keys()).filter(key => !activeReceipts.has(key.url || key));
+    for (const key of keys.slice(0, -100)) await cache.delete(key);
+
+    // A receipt awaiting sign-in must not prevent token-authorized receipts
+    // from being acknowledged. Still reject the batch so Background Sync retries.
+    let failure;
+    const recent = keys.slice(-limit);
+    for (let i = 0; i < recent.length; i += 4) {
+      await Promise.all(recent.slice(i, i + 4).map(async key => {
+        const url = key.url || key;
+        if (activeReceipts.has(url)) return;
+        activeReceipts.add(url);
+        try {
+          const response = await cache.match(key);
+          const queued = response && await response.json().catch(() => null);
+          if (queued?.receipt && Date.now() - queued.queuedAt <= RECEIPT_MAX_AGE_MS) {
+            if (!await sendReceipt(queued.receipt)) throw new Error('Delivery receipt is still pending');
+          }
+          await cache.delete(key);
+        } catch (error) {
+          failure ||= error;
+        } finally {
+          activeReceipts.delete(url);
+        }
+      }));
     }
-    for (const { key, receipt } of pending) {
-      // Reject on transient failures so Background Sync can schedule another attempt.
-      if (!await sendReceipt(receipt)) throw new Error('Delivery receipt is still pending');
-      await cache.delete(key);
-    }
+    if (failure) throw failure;
   })().finally(() => { receiptFlushPromise = null; });
   return receiptFlushPromise;
 }
@@ -507,7 +562,8 @@ async function notifyOpenClients(notification) {
 
   const windowClients = await clients.matchAll({ type: 'window', includeUncontrolled: true });
   for (const client of windowClients) {
-    client.postMessage({ type: 'alphapush:push-received', notification });
+    // Let each signed-in window load the full record without exposing tokens.
+    client.postMessage({ type: 'alphapush:push-received', notification: { id: notification.id } });
   }
 }
 

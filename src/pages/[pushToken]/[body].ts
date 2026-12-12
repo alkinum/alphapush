@@ -85,7 +85,7 @@ export const GET: APIRoute = async ({ params, request }) => {
     // Process the push notification
     logger.debug('Processing Bark-compatible push');
     const db = getDb(env.DB);
-    const barkService = new BarkEndpointService(db, env);
+    const barkService = new BarkEndpointService(db, env, url.origin);
     const result = await barkService.processBarkPush(pushToken, barkParams);
 
     logger.debug(`Push processing result:`, result);

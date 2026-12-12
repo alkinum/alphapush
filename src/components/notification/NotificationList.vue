@@ -206,9 +206,18 @@ const setupLoadMoreObserver = () => {
 watch(loadMoreSentinel, () => { void nextTick(setupLoadMoreObserver); });
 watch([isLoading, hasMoreNotifications], () => { void nextTick(scheduleLoadMore); });
 
-// Process notifications from SSE
-const processNotificationFromSSE = (notification: Notification) => {
+// SSE and the service worker can report the same item in either order.
+// Deduplicate before firing filter events or showing an out-of-view toast.
+const recentNotificationIds = new Set<string>();
+const receiveNotification = (notification: Notification) => {
+  if (recentNotificationIds.has(notification.id)) return;
+  recentNotificationIds.add(notification.id);
+  if (recentNotificationIds.size > 100) {
+    const oldest = recentNotificationIds.values().next().value;
+    if (oldest) recentNotificationIds.delete(oldest);
+  }
   processNewNotification(notification);
+  handleNewNotification(notification, currentGroup, currentCategory, customSwitchToNotificationContext);
 };
 
 // Handle update notification from SSE
@@ -218,10 +227,7 @@ const handleNotificationUpdateFromSSE = (notification: Notification) => {
 
 // Initialize SSE connection
 const { connect, disconnect } = useSSEConnection(userEmail, {
-  onNewNotification: (notification) => {
-    processNotificationFromSSE(notification);
-    handleNewNotification(notification, currentGroup, currentCategory, customSwitchToNotificationContext);
-  },
+  onNewNotification: receiveNotification,
   onUpdateNotification: handleNotificationUpdateFromSSE,
   onDeleteNotification: handleNotificationDeleted,
   onApprovalStateChanged: ({ notificationId, approvalId, state }) => {
@@ -260,13 +266,7 @@ const handleServiceWorkerNotification = (event: Event) => {
     return;
   }
 
-  processNotificationFromSSE(detail.notification);
-  handleNewNotification(
-    detail.notification,
-    currentGroup,
-    currentCategory,
-    customSwitchToNotificationContext
-  );
+  receiveNotification(detail.notification);
 };
 
 // Fetch notification details by ID
