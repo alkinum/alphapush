@@ -23,7 +23,7 @@ AlphaPush is a general-purpose push notification service with a PWA client, base
 
 ### Prerequisites
 
-- Node.js (v20 or later) with latest npm
+- Node.js 22.23.4 or later and the pnpm version pinned in `package.json`
 - Cloudflare account
 - GitHub account (for OAuth authentication)
 
