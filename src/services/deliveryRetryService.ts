@@ -1,4 +1,4 @@
-import { and, eq, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { pushDeliveryAttempts, pushNotifications, subscriptions } from '@/schema';
 import { BarkFallbackService } from '@/services/barkFallbackService';
@@ -12,6 +12,8 @@ const DEFAULT_ACK_TIMEOUT_SECONDS = 5 * 60;
 const DEFAULT_NO_ACK_FAILURE_THRESHOLD = 3;
 const DEFAULT_PROCESS_LIMIT = 50;
 const DEFAULT_PROCESSING_STALE_SECONDS = 10 * 60;
+// A cron outage must not replay old alerts or poison current subscription health.
+const MAX_FALLBACK_DELAY_MS = 60 * 60 * 1000;
 
 export interface DeliveryAttemptCreateData {
   notificationId: string;
@@ -214,29 +216,48 @@ export class DeliveryRetryService {
   }> {
     const now = new Date();
     const staleProcessingBefore = new Date(now.getTime() - this.processingStaleSeconds * 1000);
+    const cutoff = new Date(now.getTime() - MAX_FALLBACK_DELAY_MS);
+    const eligible = and(
+      isNull(pushDeliveryAttempts.ackedAt),
+      or(
+        eq(pushDeliveryAttempts.status, 'pending'),
+        and(
+          eq(pushDeliveryAttempts.status, 'processing'),
+          lte(pushDeliveryAttempts.updatedAt, staleProcessingBefore)
+        )
+      )
+    );
     const dueAttempts = await this.db
       .select()
       .from(pushDeliveryAttempts)
-      .where(
-        and(
-          isNull(pushDeliveryAttempts.ackedAt),
-          lte(pushDeliveryAttempts.ackDeadlineAt, now),
-          or(
-            eq(pushDeliveryAttempts.status, 'pending'),
-            and(
-              eq(pushDeliveryAttempts.status, 'processing'),
-              lte(pushDeliveryAttempts.updatedAt, staleProcessingBefore)
-            )
-          )
-        )
-      )
+      .where(and(eligible, gt(pushDeliveryAttempts.ackDeadlineAt, cutoff), lte(pushDeliveryAttempts.ackDeadlineAt, now)))
+      .orderBy(pushDeliveryAttempts.ackDeadlineAt)
       .limit(limit)
       .all();
+
+    // Prioritize timely work. Retire older attempts in one bounded statement,
+    // preserving any concurrent receipt and allowing a later open to confirm it.
+    const remaining = limit - dueAttempts.length;
+    let expired = 0;
+    if (remaining > 0) {
+      const staleIds = this.db
+        .select({ id: pushDeliveryAttempts.id })
+        .from(pushDeliveryAttempts)
+        .where(and(eligible, lte(pushDeliveryAttempts.ackDeadlineAt, cutoff)))
+        .limit(remaining);
+      const retired = await this.db
+        .update(pushDeliveryAttempts)
+        .set({ status: 'unconfirmed', fallbackReason: 'retry-window-expired', updatedAt: now })
+        .where(inArray(pushDeliveryAttempts.id, staleIds))
+        .returning({ id: pushDeliveryAttempts.id })
+        .all();
+      expired = retired.length;
+    }
 
     const notificationService = new NotificationService(this.db);
     let fallbackSent = 0;
     let fallbackFailed = 0;
-    let skipped = 0;
+    let skipped = expired;
 
     for (const attempt of dueAttempts) {
       const claimedAttempt = await this.claimAttemptForProcessing(attempt.id);
@@ -303,7 +324,7 @@ export class DeliveryRetryService {
     }
 
     return {
-      processed: dueAttempts.length,
+      processed: dueAttempts.length + expired,
       fallbackSent,
       fallbackFailed,
       skipped,

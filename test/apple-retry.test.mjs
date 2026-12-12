@@ -152,3 +152,26 @@ test('health and renewal recognize legacy Apple subscriptions while preserving r
   assert.equal(JSON.parse(subscription().subscription).endpoint, endpoint + '-new');
   assert.equal((await health()).needsRepair, false);
 });
+
+test('cron recovery skips old alerts in bounded batches while prioritizing current deliveries', async t => {
+  const { service, sqlite, sent, subscription, createDueAttempt } = fixture(t, {
+    subscription: JSON.stringify({ endpoint: 'https://push.example/device' }),
+  });
+  const old = await createDueAttempt();
+  const other = await createDueAttempt();
+  const fresh = await createDueAttempt();
+  sqlite.prepare('UPDATE push_delivery_attempts SET ack_deadline_at=unixepoch()-7200 WHERE id <> ?').run(fresh.id);
+  const status = id => sqlite.prepare('SELECT status FROM push_delivery_attempts WHERE id=?').get(id).status;
+  assert.equal((await service.processDueFallbacks(1)).fallbackSent, 1);
+  assert.equal(status(fresh.id), 'fallback_sent');
+  assert.equal(status(old.id), 'pending');
+  assert.equal((await service.processDueFallbacks(1)).skipped, 1);
+  assert.equal((await service.processDueFallbacks(1)).skipped, 1);
+  assert.equal(status(old.id), 'unconfirmed');
+  assert.equal(status(other.id), 'unconfirmed');
+  assert.equal(subscription().noAckCount, 1);
+  assert.deepEqual(sent, [notification.id]);
+  assert.equal(await service.recordAck(notification.id, userEmail, 'opened', 'subscription', old.id), true);
+  assert.equal(status(old.id), 'acked');
+  assert.equal((await service.processDueFallbacks()).processed, 0);
+});

@@ -83,21 +83,25 @@ async function processDeliveryRetries(
     method: 'POST',
     headers: {
       Authorization: `Bearer ${env.DELIVERY_RETRY_SECRET}`,
+      // Without JSON, Astro treats this cross-origin POST as a form submission.
+      'Content-Type': 'application/json',
     },
+    body: '{}',
+    redirect: 'manual',
     signal: AbortSignal.timeout(getRequestTimeoutMs(env)),
   });
 
   const result = await parseRetryResponse(response);
   const durationMs = Date.now() - startedAt;
 
-  if (!response.ok || result.success === false) {
+  if (!response.ok || result?.success !== true) {
     console.error('[delivery-retries] failed', {
       status: response.status,
       durationMs,
-      error: result.error,
+      error: result?.error,
       ...meta,
     });
-    throw new Error(result.error || `Delivery retry endpoint returned ${response.status}`);
+    throw new Error(result?.error || `Delivery retry endpoint returned an invalid response (${response.status})`);
   }
 
   console.log('[delivery-retries] complete', {
@@ -183,8 +187,8 @@ async function parseRetryResponse(response: Response): Promise<DeliveryRetryResu
     return (await response.json()) as DeliveryRetryResult;
   } catch {
     return {
-      success: response.ok,
-      error: response.ok ? undefined : `Delivery retry endpoint returned ${response.status}`,
+      success: false,
+      error: `Delivery retry endpoint returned invalid JSON (${response.status})`,
     };
   }
 }

@@ -161,7 +161,7 @@ AlphaPush uses Cloudflare D1 for its database. Follow these steps to set it up:
    pnpm run worker:delivery-retries:deploy
    ```
 
-   The Worker runs every 5 minutes and calls the protected `/api/delivery-retries/process` endpoint. Cron schedules are UTC and can take several minutes to propagate after deployment.
+   The Worker runs every 5 minutes and calls the protected `/api/delivery-retries/process` endpoint with a JSON POST. Cron schedules are UTC and can take several minutes to propagate after deployment. Current attempts take priority. Attempts more than one hour past their acknowledgement deadline expire as `unconfirmed` without sending historical alerts or counting against current device health. Late receipts can still confirm them.
 
 ### AI-Assisted Development
 

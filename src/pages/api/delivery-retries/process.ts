@@ -53,7 +53,8 @@ export const POST: APIRoute = async (context) => {
     }
 
     const url = new URL(context.request.url);
-    const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || '50'), 1), 200);
+    const requested = Number(url.searchParams.get('limit') || '50');
+    const limit = Number.isSafeInteger(requested) ? Math.min(Math.max(requested, 1), 200) : 50;
     const deliveryRetryService = new DeliveryRetryService(getDb(env.DB), env);
     const result = await deliveryRetryService.processDueFallbacks(limit);
 
