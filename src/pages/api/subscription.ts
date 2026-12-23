@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import { getSessionFromContext } from '@/lib/auth';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, inArray } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { subscriptions } from '@/schema';
 import { defaultPreferences } from '@/services/userPreferenceService';
@@ -135,7 +135,9 @@ export const GET: APIRoute = async (context) => {
       const isSafari = isApplePushSubscription(subscription);
       const noAckCount = subscription.noAckCount || 0;
       const noAckThreshold = Number(subscriptionEnv.PUSH_NO_ACK_FAILURE_THRESHOLD || DEFAULT_NO_ACK_FAILURE_THRESHOLD);
+      const isInactive = !!subscription.disabledAt;
       const isFailing =
+        isInactive ||
         (failureCount >= 3 && (!lastSuccessAt || (!!lastFailureAt && lastFailureAt >= lastSuccessAt))) ||
         (!isSafari && noAckCount >= noAckThreshold);
 
@@ -155,6 +157,7 @@ export const GET: APIRoute = async (context) => {
         createdAt: subscription.createdAt,
         updatedAt: subscription.updatedAt,
         isStale,
+        isInactive,
         isFailing,
       };
     });
@@ -197,6 +200,7 @@ export const PUT: APIRoute = async (context) => {
       deviceFingerprint?: string;
       oldEndpoint?: string;
       isSafari?: boolean;
+      resubscribed?: boolean;
       barkFallback?: BarkFallbackConfigInput;
     };
     const { subscription, oldEndpoint } = body;
@@ -222,21 +226,22 @@ export const PUT: APIRoute = async (context) => {
 
     const db = getDb(env.DB);
     let existingSubscription: typeof subscriptions.$inferSelect | undefined;
-    let userSubscriptionsCache: Array<typeof subscriptions.$inferSelect> | undefined;
-    const getUserSubscriptions = async () => {
-      if (!userSubscriptionsCache) {
-        userSubscriptionsCache = await db
-          .select()
-          .from(subscriptions)
-          .where(eq(subscriptions.userEmail, userEmail))
-          .all();
-      }
+    const userSubscriptions = await db
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.userEmail, userEmail))
+      .all();
 
-      return userSubscriptionsCache;
-    };
+    // The browser can keep reporting an endpoint the provider has retired. Ask it
+    // to subscribe again instead of reviving an address that cannot deliver.
+    const resubscribed = body.resubscribed === true;
+    if (!resubscribed && userSubscriptions.some((stored) => {
+      return stored.disabledAt && parseStoredSubscriptionEndpoint(stored.subscription) === subscriptionEndpoint;
+    })) {
+      return jsonResponse({ error: 'Push endpoint is no longer active', code: 'ENDPOINT_INACTIVE' }, 409);
+    }
 
     if (oldEndpoint) {
-      const userSubscriptions = await getUserSubscriptions();
       existingSubscription = userSubscriptions.find((storedSubscription) => {
         return parseStoredSubscriptionEndpoint(storedSubscription.subscription) === oldEndpoint;
       });
@@ -259,18 +264,18 @@ export const PUT: APIRoute = async (context) => {
       });
     }
 
-    existingSubscription = existingSubscription || await db
-      .select()
-      .from(subscriptions)
-      .where(and(eq(subscriptions.userEmail, userEmail), eq(subscriptions.deviceFingerprint, deviceFingerprint)))
-      .get();
+    existingSubscription ||= userSubscriptions.find(stored => stored.deviceFingerprint === deviceFingerprint);
+    existingSubscription ||= userSubscriptions.find((storedSubscription) => {
+      return parseStoredSubscriptionEndpoint(storedSubscription.subscription) === subscriptionEndpoint;
+    });
 
-    if (!existingSubscription) {
-      const userSubscriptions = await getUserSubscriptions();
-      existingSubscription = userSubscriptions.find((storedSubscription) => {
-        return parseStoredSubscriptionEndpoint(storedSubscription.subscription) === subscriptionEndpoint;
-      });
-    }
+    // Duplicate inactive rows for this device would keep forwarding to Bark.
+    const supersededIds = userSubscriptions.filter((stored) => {
+      if (!stored.disabledAt || stored.id === existingSubscription?.id) return false;
+      const endpoint = parseStoredSubscriptionEndpoint(stored.subscription);
+      return stored.deviceFingerprint === deviceFingerprint || endpoint === subscriptionEndpoint ||
+        (!!oldEndpoint && endpoint === oldEndpoint);
+    }).map(stored => stored.id);
 
     // Older workers sent isSafari=false on refresh, even with an Apple endpoint.
     const isSafari = isApplePushEndpoint(subscriptionEndpoint) || body.isSafari === true ||
@@ -286,8 +291,9 @@ export const PUT: APIRoute = async (context) => {
           subscription: JSON.stringify(subscription),
           isSafari,
           lastSeenAt: new Date(),
+          disabledAt: null,
           // A successful heartbeat says nothing about provider acceptance.
-          ...(changedEndpoint && {
+          ...((changedEndpoint || resubscribed) && {
             failureCount: 0, lastStatusCode: null, lastFailureAt: null, lastSuccessAt: null,
             noAckCount: 0, lastNoAckAt: null, lastAckAt: null,
           }),
@@ -297,6 +303,8 @@ export const PUT: APIRoute = async (context) => {
         .where(and(eq(subscriptions.userEmail, userEmail), eq(subscriptions.id, existingSubscription.id)))
         .returning({ updatedAt: subscriptions.updatedAt })
         .get();
+
+      if (supersededIds.length > 0) await db.delete(subscriptions).where(inArray(subscriptions.id, supersededIds));
 
       logger.info('Subscription updated successfully:', { userEmail, deviceFingerprint, isSafari, updatedAt: result.updatedAt });
       return new Response(

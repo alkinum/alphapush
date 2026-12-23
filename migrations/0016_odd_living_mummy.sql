@@ -1,0 +1,1 @@
+ALTER TABLE `subscriptions` ADD `disabled_at` integer;

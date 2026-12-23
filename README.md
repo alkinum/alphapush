@@ -206,7 +206,11 @@ The subscription repair alert checks only the current device. Registration and
 push-service acceptance do not prove display; delivery receipts are recorded separately.
 Transient network failures, HTTP 429, and HTTP 5xx get up to three transport attempts
 with an eight-second timeout per request. Long `Retry-After` values stop inline retries
-so the existing fallback path can take over; 404/410 remain terminal subscriptions.
+so the existing fallback path can take over. A 404 or 410 marks the subscription
+inactive: Web Push stops, and its Bark fallback continues for up to 30 days. When the
+app next opens or **Repair notifications** is used, the device subscribes again and
+keeps its settings. Reinstalling the app can create a separate registration, so an old
+one may keep forwarding to Bark until then unless both use the same Bark key.
 Transport timeouts can be ambiguous: notification tags reduce duplicate display on
 standard Web Push, but exactly-once delivery is not guaranteed.
 

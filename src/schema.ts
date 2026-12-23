@@ -134,6 +134,8 @@ export const subscriptions = sqliteTable('subscriptions', {
   lastFailureAt: integer('last_failure_at', { mode: 'timestamp' }),
   failureCount: integer('failure_count').default(0),
   lastStatusCode: integer('last_status_code'),
+  // The provider retired this endpoint. Keep the row so its Bark backup still works.
+  disabledAt: integer('disabled_at', { mode: 'timestamp' }),
   barkFallbackEnabled: integer('bark_fallback_enabled', { mode: 'boolean' }).default(false),
   barkFallbackAlways: integer('bark_fallback_always', { mode: 'boolean' }).default(false),
   barkServerUrl: text('bark_server_url'),

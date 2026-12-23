@@ -17,6 +17,9 @@ import { logger } from '@/utils/logger';
 // Leave room for Web Push encryption framing and provider-specific overhead.
 export const MAX_MESSAGE_SIZE = 3800;
 const DEFAULT_PUSH_TTL_SECONDS = 60 * 60 * 24 * 28;
+// A removed or reinstalled app may never return to claim its old row. Bound how
+// long that row keeps forwarding to Bark.
+const INACTIVE_SUBSCRIPTION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type PushUrgency = 'normal' | 'high';
 
@@ -291,18 +294,23 @@ export class PushService {
 
     try {
       // Get user subscriptions
-      const userSubscriptions = await this.db
+      const storedSubscriptions = await this.db
         .select()
         .from(subscriptions)
         .where(eq(subscriptions.userEmail, user.email))
         .all();
+      const inactiveCutoff = Date.now() - INACTIVE_SUBSCRIPTION_MAX_AGE_MS;
+      const isAbandoned = (sub: typeof subscriptions.$inferSelect) =>
+        !!sub.disabledAt && sub.disabledAt.getTime() <= inactiveCutoff;
+      const userSubscriptions = storedSubscriptions.filter(sub => !isAbandoned(sub));
+      const activeCount = userSubscriptions.filter(sub => !sub.disabledAt).length;
 
       logger.debug(`Found ${userSubscriptions.length} subscriptions for user: ${user.email}`);
 
       const webPushService = new WebPushService(user.publicKey, user.privateKey, `mailto:${user.email}`, this.env.KV);
       const subscriptionService = new SubscriptionService(this.env.DB);
       const deliveryRetryService = new DeliveryRetryService(this.db, this.env);
-      const subscriptionsToRemove = new Map<string, string>();
+      const subscriptionsToDeactivate = new Map<string, { snapshot: string; statusCode: number | null }>();
       const sentEndpoints = new Set<string>();
       const badgeCount = options.badgeCount ?? await this.getUnreadCount(user.email);
 
@@ -350,6 +358,18 @@ export class PushService {
         }
       };
 
+      // One phone can leave an inactive row behind after a reinstall. Alert each
+      // Bark target once, and leave it to the active row when there is one.
+      const barkTarget = (sub: typeof subscriptions.$inferSelect) =>
+        sub.barkFallbackEnabled && sub.barkDeviceKey ? `${sub.barkServerUrl || ''}|${sub.barkDeviceKey}` : null;
+      const coveredBarkTargets = new Set(userSubscriptions.filter(sub => !sub.disabledAt).map(barkTarget));
+      const sendInactiveFallback = async (sub: typeof subscriptions.$inferSelect): Promise<void> => {
+        const target = barkTarget(sub);
+        if (!target || coveredBarkTargets.has(target)) return;
+        coveredBarkTargets.add(target);
+        await sendDeviceFallback(sub, 'web-push-subscription-inactive');
+      };
+
       // Concurrent registrations can leave two rows for one endpoint. Retain
       // distinct installations even when they share a device fingerprint.
       userSubscriptions.sort((a, b) => (b.updatedAt?.getTime() || 0) - (a.updatedAt?.getTime() || 0));
@@ -360,8 +380,12 @@ export class PushService {
         try {
           subscription = parseStoredPushSubscription(sub.subscription);
         } catch (error) {
+          if (sub.disabledAt) {
+            await sendInactiveFallback(sub);
+            continue;
+          }
           const reason = error instanceof Error ? error.message : 'Invalid stored push subscription';
-          logger.warn(`Removing invalid stored push subscription ${sub.id}: ${reason}`, {
+          logger.warn(`Deactivating invalid stored push subscription ${sub.id}: ${reason}`, {
             subscriptionId: sub.id,
             userEmail: user.email,
           });
@@ -369,13 +393,17 @@ export class PushService {
             subscriptionId: sub.id,
             reason,
           });
-          subscriptionsToRemove.set(sub.id, sub.subscription);
+          subscriptionsToDeactivate.set(sub.id, { snapshot: sub.subscription, statusCode: null });
           await sendDeviceFallback(sub, 'stored-subscription-invalid');
           continue;
         }
 
         if (sentEndpoints.has(subscription.endpoint)) continue;
         sentEndpoints.add(subscription.endpoint);
+        if (sub.disabledAt) {
+          await sendInactiveFallback(sub);
+          continue;
+        }
         const apple = !!sub.isSafari || isApplePushEndpoint(subscription.endpoint);
 
         let attempt: Awaited<ReturnType<DeliveryRetryService['createAttempt']>> | undefined;
@@ -453,7 +481,7 @@ export class PushService {
           const uncertain = apple && pushError?.deliveryUnknown;
           if (!uncertain && isExpiredPushSubscriptionStatusCode(statusCode)) {
             const reason = getPushErrorReason(error, `Web Push subscription expired (${statusCode})`);
-            logger.info(`Removing expired push subscription ${sub.id}: ${reason}`, {
+            logger.info(`Deactivating expired push subscription ${sub.id}: ${reason}`, {
               subscriptionId: sub.id,
               userEmail: user.email,
               statusCode,
@@ -462,7 +490,7 @@ export class PushService {
               subscriptionId: sub.id,
               reason,
             });
-            subscriptionsToRemove.set(sub.id, sub.subscription);
+            subscriptionsToDeactivate.set(sub.id, { snapshot: sub.subscription, statusCode });
             await sendDeviceFallback(sub, 'web-push-subscription-expired', attempt?.id);
             continue;
           }
@@ -555,15 +583,16 @@ export class PushService {
       }
 
       // Clean up invalid or expired subscriptions after the send loop so iteration stays stable.
-      for (const [subscriptionId, snapshot] of subscriptionsToRemove) {
-        logger.debug(`Removing invalid or expired subscription: ${subscriptionId}`);
-        const isDeleted = await subscriptionService.deleteSubscriptionById(subscriptionId, snapshot);
-        if (isDeleted) {
+      for (const [subscriptionId, { snapshot, statusCode }] of subscriptionsToDeactivate) {
+        if (await subscriptionService.deactivateSubscription(subscriptionId, snapshot, statusCode)) {
           removedSubscriptions += 1;
-          logger.info(`Removed invalid or expired subscription: ${subscriptionId}`);
+          logger.info(`Deactivated invalid or expired subscription: ${subscriptionId}`);
         } else {
-          logger.error(`Failed to remove invalid or expired subscription: ${subscriptionId}`);
+          logger.warn(`Invalid or expired subscription was already replaced or could not be updated: ${subscriptionId}`);
         }
+      }
+      for (const sub of storedSubscriptions.filter(isAbandoned)) {
+        await subscriptionService.deleteSubscriptionById(sub.id, sub.subscription);
       }
 
       if (successfulPushes > 0) {
@@ -596,7 +625,7 @@ export class PushService {
 
       const deliverySucceeded = successfulPushes > 0 || barkFallbackSent;
       if (!deliverySucceeded) {
-        const error = getNoDeliveryError(userSubscriptions.length, failedPushes, barkFallbackError);
+        const error = getNoDeliveryError(activeCount, failedPushes, barkFallbackError);
         logger.warn(`No push delivery channel succeeded for notification: ${notification.id}`, {
           totalCount: userSubscriptions.length,
           failedCount: failedPushes.length,

@@ -22,7 +22,7 @@ First verify that Apple accepts the Web Push request. A rejected request never r
 | `pending` or `processing` past the deadline | Inspect retry Worker scheduling and errors. Do not count these as confirmations. |
 | Bark and receipt for the same attempt | Investigate possible duplicates and explicit parallel delivery. This alone cannot prove two visible alerts. |
 
-Attempt timestamps precede the network request. The per-message sent timestamp represents success on **any** subscription. A test API response can include a delivery warning, and mixed successes can hide a failed device. Check each attempt. A 404 or 410 may remove the expired registration and cascade its attempts. Keep aggregate rejection counts separately when measuring a rollout.
+Attempt timestamps precede the network request. The per-message sent timestamp represents success on **any** subscription. A test API response can include a delivery warning, and mixed successes can hide a failed device. Check each attempt. A 404 or 410 marks the registration inactive. Later messages for it only create Bark attempts with the reason `web-push-subscription-inactive`, so exclude those from Web Push reach. The registration and its attempts are deleted after 30 days without a replacement. Keep aggregate rejection counts separately when measuring a rollout.
 
 ### Device checks
 

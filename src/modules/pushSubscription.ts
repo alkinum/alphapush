@@ -319,26 +319,33 @@ export async function subscribeWebPush(publicKey: string, options: { silent?: bo
       subscription = null;
     }
 
-    if (!subscription) {
-      subscription = await manager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: windowManager ? urlBase64ToUint8Array(publicKey) : publicKey,
-      });
-    }
+    const subscribe = () => manager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: windowManager ? urlBase64ToUint8Array(publicKey) : publicKey,
+    });
+    subscription ??= await subscribe();
 
     // Send subscription details to server using PUT method
-    const response = await fetch('/api/subscription', {
+    const register = (current: PushSubscription, resubscribed?: boolean) => fetch('/api/subscription', {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        subscription,
+        subscription: current,
         deviceFingerprint: newFingerprint,
         oldEndpoint,
         isSafari: !!windowManager,
+        resubscribed,
       }),
     });
+
+    let response = await register(subscription);
+    if (response.status === 409) {
+      // The provider rejected this endpoint even though the browser still holds it.
+      await subscription.unsubscribe();
+      response = await register(await subscribe(), true);
+    }
 
     if (!response.ok) {
       throw new Error(`Failed to register subscription on server: ${response.status} ${response.statusText}`);

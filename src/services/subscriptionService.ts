@@ -12,6 +12,23 @@ export class SubscriptionService {
     logger.debug('SubscriptionService initialized');
   }
 
+  /** Stop Web Push to a dead endpoint, unless the device has already replaced it. */
+  async deactivateSubscription(id: string, snapshot: string, statusCode: number | null): Promise<boolean> {
+    try {
+      const now = new Date();
+      const result = await this.db
+        .update(subscriptions)
+        .set({ disabledAt: now, lastFailureAt: now, lastStatusCode: statusCode, updatedAt: now })
+        .where(and(eq(subscriptions.id, id), eq(subscriptions.subscription, snapshot)))
+        .returning({ id: subscriptions.id })
+        .get();
+      return !!result;
+    } catch (error) {
+      logger.error(`Error deactivating subscription with ID: ${id}:`, error);
+      return false;
+    }
+  }
+
   async deleteSubscriptionById(id: string, snapshot: string): Promise<boolean> {
     try {
       logger.debug(`Attempting to delete subscription with ID: ${id}`);

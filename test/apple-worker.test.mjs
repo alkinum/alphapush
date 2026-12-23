@@ -241,6 +241,34 @@ test('a Home Screen app without a Safari UA re-registers a valid near-expiry sub
   assert.deepEqual(events, ['subscriptionSuccess', 'reconnectSSE']);
 });
 
+test('an endpoint retired by the provider is replaced once and registered as a new subscription', async () => {
+  const email = 'user@example.com';
+  const uploads = [];
+  let unsubscribed = 0;
+  const old = { endpoint: 'https://web.push.apple.com/old', unsubscribe: async () => { unsubscribed++; } };
+  const manager = { getSubscription: async () => old, subscribe: async () => ({ endpoint: 'https://web.push.apple.com/new' }) };
+  const modules = {
+    '@/lib/auth/client': {}, '@/components/ui/sonner/use-toast': { toast() {} }, '@/types/stream': {},
+    '@/utils/fingerprint': { getCombinedFingerprint: async () => 'stable' },
+  };
+  const { subscribeWebPush } = loadTS('src/modules/pushSubscription.ts', {
+    require: name => modules[name], atob,
+    window: { pushManager: manager, atob }, navigator: {},
+    document: { body: { getAttribute: () => email }, dispatchEvent() {} },
+    CustomEvent: class {}, localStorage: { getItem: () => null, setItem() {} },
+    fetch: async (_url, init) => {
+      uploads.push(JSON.parse(init.body));
+      return new Response('{}', { status: uploads.length === 1 ? 409 : 200 });
+    },
+  });
+  assert.equal(await subscribeWebPush('AQID', { silent: true }), true);
+  assert.equal(unsubscribed, 1);
+  assert.equal(uploads.length, 2);
+  assert.equal(uploads[0].resubscribed, undefined);
+  assert.deepEqual(uploads[1], { subscription: { endpoint: 'https://web.push.apple.com/new' },
+    deviceFingerprint: 'stable', oldEndpoint: old.endpoint, isSafari: true, resubscribed: true });
+});
+
 test('the active user receives a complete inbox item and another account receives nothing', async () => {
   const userEmail = 'user@example.com';
   const dataset = { userLoggedIn: 'true', userEmail };

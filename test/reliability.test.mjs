@@ -696,3 +696,41 @@ test('approvals and time-critical messages default to high urgency without overr
   await dispatch({ ...body, type: 'critical' }, { urgency: 'normal' });
   assert.deepEqual(sent, ['normal', 'high', 'high', 'high', 'normal']);
 });
+
+test('a retired endpoint keeps its Bark backup without another Web Push request', async t => {
+  let requests = 0;
+  const { dispatch, db, schema, fallback, attempts } = pushFixture(t, async () => {
+    requests++;
+    throw Object.assign(new Error('gone'), { statusCode: 410 });
+  }, { barkFallbackEnabled: true, barkDeviceKey: 'device' });
+  const stored = () => db.select().from(schema.subscriptions).all();
+  assert.equal((await dispatch()).removedSubscriptions, 1);
+  assert.ok(stored()[0].disabledAt);
+  assert.equal(stored()[0].lastStatusCode, 410);
+  const second = await dispatch();
+  assert.equal(second.success, true);
+  assert.equal(second.barkFallbackReason, 'web-push-subscription-inactive');
+  assert.equal(requests, 1);
+  assert.equal(fallback.length, 2);
+  assert.deepEqual(attempts().map(attempt => attempt.status), ['fallback_sent', 'fallback_sent']);
+
+  // The row is dropped once the app has stayed away for a month.
+  db.update(schema.subscriptions).set({ disabledAt: new Date(Date.now() - 31 * 86400000) }).run();
+  assert.equal((await dispatch()).error, 'No active Web Push subscriptions');
+  assert.equal(stored().length, 0);
+  assert.equal(fallback.length, 2);
+});
+
+test('inactive registrations never duplicate a Bark alert for the same target', async t => {
+  const { dispatch, db, schema, row, fallback } = pushFixture(t, async () => {}, {
+    barkFallbackEnabled: true, barkDeviceKey: 'device', disabledAt: new Date(),
+  });
+  const inactive = JSON.stringify({ ...JSON.parse(row.subscription), endpoint: 'https://web.push.apple.com/older' });
+  db.insert(schema.subscriptions).values({ ...row, id: 'older', subscription: inactive }).run();
+  await dispatch();
+  assert.equal(fallback.length, 1);
+  const active = JSON.stringify({ ...JSON.parse(row.subscription), endpoint: 'https://web.push.apple.com/active' });
+  db.insert(schema.subscriptions).values({ ...row, id: 'active', disabledAt: null, subscription: active }).run();
+  assert.equal((await dispatch()).successfulPushes, 1);
+  assert.equal(fallback.length, 1);
+});

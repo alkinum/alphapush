@@ -153,6 +153,33 @@ test('health and renewal recognize legacy Apple subscriptions while preserving r
   assert.equal((await health()).needsRepair, false);
 });
 
+test('a retired endpoint must be replaced, which reactivates the device and clears its duplicates', async t => {
+  const { modules, sqlite, subscription } = fixture(t, { disabledAt: new Date(), lastStatusCode: 410 });
+  sqlite.prepare(`INSERT INTO subscriptions (id, user_email, device_fingerprint, subscription, disabled_at)
+    VALUES ('duplicate', ?, ?, ?, unixepoch()), ('other-device', ?, ?, ?, unixepoch())`).run(
+    userEmail, 'b'.repeat(64), JSON.stringify({ endpoint }),
+    userEmail, 'c'.repeat(64), JSON.stringify({ endpoint: endpoint + '-other' }));
+  const { GET, PUT } = loadTS('src/pages/api/subscription.ts', {
+    ...modules, 'cloudflare:workers': { env: {} }, '@/services/userPreferenceService': {},
+    '@/lib/auth': { getSessionFromContext: async () => ({ user: { email: userEmail } }) },
+    '@/utils/logger': { logger: { debug() {}, info() {}, warn() {}, error() {} } },
+  });
+  const url = new URL('https://app.example/api/subscription?fingerprint=' + 'a'.repeat(64));
+  const needsRepair = async () => (await (await GET({ url })).json()).needsRepair;
+  const put = body => PUT({ request: { json: async () => ({ deviceFingerprint: 'a'.repeat(64), oldEndpoint: endpoint, ...body }) } });
+  assert.equal(await needsRepair(), true);
+  const refused = await put({ subscription: { endpoint } });
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json()).code, 'ENDPOINT_INACTIVE');
+  assert.ok(subscription().disabledAt);
+  assert.equal((await put({ subscription: { endpoint: endpoint + '-new' }, resubscribed: true })).status, 200);
+  assert.equal(await needsRepair(), false);
+  assert.equal(subscription().disabledAt, null);
+  assert.equal(subscription().lastStatusCode, null);
+  assert.equal(subscription().barkDeviceKey, 'sample');
+  assert.deepEqual(sqlite.prepare('SELECT id FROM subscriptions ORDER BY id').all().map(row => row.id), ['other-device', 'subscription']);
+});
+
 test('cron recovery skips old alerts in bounded batches while prioritizing current deliveries', async t => {
   const { service, sqlite, sent, subscription, createDueAttempt } = fixture(t, {
     subscription: JSON.stringify({ endpoint: 'https://push.example/device' }),
