@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import type { APIRoute } from 'astro';
 import { parse as parseYaml } from 'yaml';
 import { getDb } from '@/db';
-import { PushService, validateWebhookUrl } from '@/services/pushService';
+import { PushService, validateWebhookUrl, type PushUrgency } from '@/services/pushService';
 import { NotificationService } from '@/services/notificationService';
 import type { Notification } from '@/types/notification';
 import { logger } from '@/utils/logger';
@@ -20,6 +20,7 @@ interface FrontmatterParams {
   webhook_url?: string;
   topic?: string;
   navigate_url?: string;
+  urgency?: string;
   extra?: Record<string, unknown>;
 }
 
@@ -37,6 +38,7 @@ interface PushBody {
   webhook_url?: string;
   topic?: string;
   navigate_url?: string;
+  urgency?: string;
   extra?: Record<string, unknown>;
 }
 
@@ -148,7 +150,7 @@ function isBarkFormat(body: unknown): body is BarkPushBody {
 }
 
 function hasValidOptionalParameters(params: FrontmatterParams): boolean {
-  return ['title', 'subtitle', 'category', 'group', 'icon_url', 'type', 'webhook_url', 'topic', 'navigate_url']
+  return ['title', 'subtitle', 'category', 'group', 'icon_url', 'type', 'webhook_url', 'topic', 'navigate_url', 'urgency']
     .every(key => {
       const value = params[key as keyof FrontmatterParams];
       return value === undefined || value === null || typeof value === 'string';
@@ -214,11 +216,20 @@ export const POST: APIRoute = async ({ request }) => {
       ...(body.webhook_url && { webhook_url: body.webhook_url }),
       ...(body.topic && { topic: body.topic }),
       ...(body.navigate_url && { navigate_url: body.navigate_url }),
+      ...(body.urgency && { urgency: body.urgency }),
       ...(body.extra && { extra: body.extra }),
     };
 
     if (!hasValidOptionalParameters(mergedParams)) {
       return new Response(JSON.stringify({ error: 'Notification parameters must be strings' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    const urgency = mergedParams.urgency || undefined;
+    if (urgency && urgency !== 'normal' && urgency !== 'high') {
+      return new Response(JSON.stringify({ error: 'Urgency must be normal or high' }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -364,6 +375,8 @@ export const POST: APIRoute = async ({ request }) => {
         tempAccessToken,
         approvalState: mergedParams.type === 'approval-process' ? 'pending' : undefined,
         topic: mergedParams.topic || notification.id,
+        // When omitted, the push service picks a default from the message type.
+        urgency: urgency as PushUrgency | undefined,
       }
     );
 

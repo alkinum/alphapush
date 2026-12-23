@@ -18,6 +18,8 @@ import { logger } from '@/utils/logger';
 export const MAX_MESSAGE_SIZE = 3800;
 const DEFAULT_PUSH_TTL_SECONDS = 60 * 60 * 24 * 28;
 
+export type PushUrgency = 'normal' | 'high';
+
 export type PushServiceEnv = DeliveryRetryEnv & {
   DB: D1Database;
   KV: PushAuthCache;
@@ -268,10 +270,11 @@ export class PushService {
       tempAccessToken?: string;
       approvalState?: string;
       topic?: string;
-      urgency?: 'normal' | 'high';
+      urgency?: PushUrgency;
       badgeCount?: number;
     } = {}
   ): Promise<PushResult> {
+    const urgency = options.urgency ?? getDefaultUrgency(notification);
     logger.debug(`Sending push notifications for user: ${user.email}`, {
       notificationId: notification.id,
       approvalId: options.approvalId,
@@ -327,7 +330,7 @@ export class PushService {
             notification,
             sub,
             reason,
-            { urgency: options.urgency }
+            { urgency }
           );
 
           if (sent) {
@@ -442,7 +445,7 @@ export class PushService {
           await webPushService.sendNotification(subscription, message, {
             ttl: DEFAULT_PUSH_TTL_SECONDS,
             topic: getPushTopic(options.topic, notification.id),
-            urgency: options.urgency || 'normal',
+            urgency,
           });
         } catch (error) {
           const statusCode = getPushErrorStatusCode(error);
@@ -530,7 +533,7 @@ export class PushService {
               notification,
               sub,
               reason,
-              { urgency: options.urgency }
+              { urgency }
             );
 
             if (sent) {
@@ -696,6 +699,14 @@ function getPushErrorStatusCode(error: unknown): number | null {
 
 function getPushErrorReason(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
+}
+
+/** Lower urgencies let the push service weigh device power against timeliness. */
+function getDefaultUrgency(notification: Notification): PushUrgency {
+  return notification.type === 'approval-process' || notification.type === 'critical' ||
+    notification.category === 'critical' || notification.category === 'timeSensitive'
+    ? 'high'
+    : 'normal';
 }
 
 function isExpiredPushSubscriptionStatusCode(statusCode: number | null): boolean {

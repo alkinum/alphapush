@@ -163,6 +163,10 @@ AlphaPush uses Cloudflare D1 for its database. Follow these steps to set it up:
 
    The Worker runs every 5 minutes and calls the protected `/api/delivery-retries/process` endpoint with a JSON POST. Cron schedules are UTC and can take several minutes to propagate after deployment. Current attempts take priority. Attempts more than one hour past their acknowledgement deadline expire as `unconfirmed` without sending historical alerts or counting against current device health. Late receipts can still confirm them.
 
+### Push urgency
+
+`POST /api/push` accepts an optional `urgency` of `normal` or `high`, as a JSON field or in the message frontmatter. `high` asks the push service to attempt immediate delivery. With `normal` it may weigh the device's power state first. Without an explicit value, approvals, `critical` messages and the `critical` and `timeSensitive` Bark levels use `high`; everything else uses `normal`. Reserve `high` for alerts that need prompt attention.
+
 ### AI-Assisted Development
 
 This project utilizes AI-generated code to enhance development efficiency. We leverage advanced language models to assist with code generation, problem-solving, and optimization. While AI contributes to our development process, all code is reviewed and validated by human developers to ensure quality and reliability.

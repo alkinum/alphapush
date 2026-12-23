@@ -305,6 +305,31 @@ test('JSON and Bark pushes persist the requested group and its category', async 
   assert.equal(delivered.group, 'Deployments');
 });
 
+test('push requests pass an explicit urgency and leave the default to the push service', async t => {
+  const { db, modules } = notificationDatabase(t);
+  let options;
+  modules['@/services/pushService'] = { PushService: class {
+    async validatePushToken() { return { email: 'test@example.com' }; }
+    async sendPushNotifications(_user, _notification, value) { options = value; return { success: true }; }
+  } };
+  const route = loadTS('src/pages/api/push.ts', { ...modules, 'cloudflare:workers': { env: {} }, yaml: { parse: parseYaml } });
+  for (const [body, expected] of [
+    [{ content: 'test' }, undefined],
+    [{ content: 'test', urgency: 'high' }, 'high'],
+    [{ content: '---\nurgency: high\n---\ntest' }, 'high'],
+    [{ content: '---\nurgency: high\n---\ntest', urgency: 'normal' }, 'normal'],
+  ]) {
+    const request = new Request('https://app.example/api/push', { method: 'POST', body: JSON.stringify({ pushToken: 'token', ...body }) });
+    assert.equal((await route.POST({ request })).status, 200);
+    assert.equal(options.urgency, expected);
+  }
+  const { BarkEndpointService } = loadTS('src/services/barkEndpointService.ts', modules);
+  for (const [level, expected] of [['critical', 'high'], ['timeSensitive', 'high'], ['active', undefined]]) {
+    await new BarkEndpointService(db, {}).processBarkPush('token', { body: 'test', level });
+    assert.equal(options.urgency, expected);
+  }
+});
+
 test('invalid push parameters do not create notifications', async t => {
   const { db, schema, modules } = notificationDatabase(t);
   modules['@/services/pushService'] = { PushService: class {
@@ -313,6 +338,7 @@ test('invalid push parameters do not create notifications', async t => {
   const route = loadTS('src/pages/api/push.ts', { ...modules, 'cloudflare:workers': { env: {} }, yaml: { parse: parseYaml } });
   for (const body of [null, [], { pushToken: 'token', content: 42 },
     { pushToken: 'token', content: 'test', title: {} },
+    { pushToken: 'token', content: 'test', urgency: 'immediate' },
     { pushToken: 'token', content: '---\ntitle: [invalid]\n---\ntest' },
     { pushToken: 'token', content: 'test', type: 'approval-process' },
     { pushToken: 'token', content: 'test', type: 'approval-process', webhook_url: 'http://[::1]' },
@@ -658,4 +684,15 @@ test('Apple rejection preserves safe diagnostics and a late 410 cannot remove a 
   });
   await renewed.dispatch();
   assert.equal(renewed.db.select().from(renewed.schema.subscriptions).get().subscription, 'replacement');
+});
+
+test('approvals and time-critical messages default to high urgency without overriding the sender', async t => {
+  const sent = [];
+  const { dispatch, body } = pushFixture(t, async (_subscription, _message, options) => sent.push(options.urgency));
+  await dispatch();
+  for (const message of [{ type: 'approval-process' }, { type: 'critical' }, { category: 'timeSensitive' }]) {
+    await dispatch({ ...body, ...message });
+  }
+  await dispatch({ ...body, type: 'critical' }, { urgency: 'normal' });
+  assert.deepEqual(sent, ['normal', 'high', 'high', 'high', 'normal']);
 });

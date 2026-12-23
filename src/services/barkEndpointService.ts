@@ -106,7 +106,7 @@ export class BarkEndpointService {
           tempAccessToken,
           approvalState: notificationData.type === 'approval-process' ? 'pending' : undefined,
           topic: undefined,
-          urgency: params.level === 'critical' ? 'high' : 'normal',
+          urgency: params.level === 'critical' || params.level === 'timeSensitive' ? 'high' : undefined,
         }
       );
     } catch (error) {
