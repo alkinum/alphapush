@@ -28,6 +28,7 @@ Attempt timestamps precede the network request. The per-message sent timestamp r
 
 - Compare an older worker-based iOS version with a declarative version. Exercise foreground, locked screen, closed app, worker unavailable, Wi-Fi, cellular, offline then reconnect, Focus, denied permission and restored permission separately. Confirm the inbox reconciles even when APNs coalesces offline messages.
 - Send plain, long Unicode, encrypted and approval messages. Verify one alert per ID, independent alerts with the same subtitle, zero and nonzero badge updates, one approval side effect, a same-origin detail link and a clean external URL. A large payload may omit optional metadata and use an inbox preview. Never show ciphertext.
+- With the app closed for more than six hours, send a push and confirm that `/api/session/keepalive` is called and the session expiry moves. Repeat with the worker unavailable, where no renewal is expected.
 - Lose the receipt response, then reopen. Verify a late acknowledgement without a Bark alert. Explicit **Always send to Bark** is a separate dual-channel test. Re-register the same endpoint and rotate an endpoint while an earlier send is in flight.
 - Repeat under normal, online conditions for several days on more than one device. Investigate repeatable late or missing alerts after acceptance. Exclude suppressed alerts, provider errors, deliberate message replacement and invalid subscriptions from the normal-condition comparison, reporting each separately.
 

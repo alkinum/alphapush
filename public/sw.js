@@ -7,6 +7,10 @@ const STORE_NAME = 'keyStore';
 const DB_VERSION = 1;
 const RECEIPT_CACHE = 'alphapush-delivery-receipts-v1';
 const RECEIPT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_CACHE = 'alphapush-session-v1';
+// Matches the server's session updateAge. Earlier calls would not extend it.
+const SESSION_RENEW_INTERVAL_MS = 6 * 60 * 60 * 1000;
+let sessionRenewalPromise = null;
 let receiptFlushPromise = null;
 const activeReceipts = new Set();
 
@@ -433,7 +437,34 @@ async function showNotificationWithReceipt(title, options) {
     receiptFlushPromise ? undefined : flushDeliveryReceipts(4),
     updateBadgeFromPayload(options?.data),
     notifyOpenClients(options?.data),
+    renewSession(),
   ]);
+}
+
+// Keep people who only read their alerts signed in. The page renews the session
+// itself while it is open.
+function renewSession() {
+  sessionRenewalPromise ||= performSessionRenewal()
+    .catch(error => console.debug('Session renewal will be retried on a later push:', error))
+    .finally(() => { sessionRenewalPromise = null; });
+  return sessionRenewalPromise;
+}
+
+async function performSessionRenewal() {
+  const cache = await caches.open(SESSION_CACHE);
+  const key = new URL('/__session-renewal', self.location.origin).href;
+  const previous = await cache.match(key);
+  const elapsed = Date.now() - Number(previous ? await previous.text() : 0);
+  if (elapsed >= 0 && elapsed < SESSION_RENEW_INTERVAL_MS) return;
+
+  const response = await fetch('/api/session/keepalive', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(5000),
+  });
+  // An expired session needs a sign-in, so do not repeat the request on every push.
+  if (response.ok || response.status === 401) await cache.put(key, new Response(String(Date.now())));
 }
 
 async function showFallbackNotification(data) {

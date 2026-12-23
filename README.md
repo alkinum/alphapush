@@ -193,6 +193,11 @@ and forwards all Better Auth cookies to the browser. Keep `BETTER_AUTH_SECRET`
 changing it invalidates signed cookies. Browser and installed PWA cookie stores may
 be separate, and clearing site data still requires a new sign-in.
 
+The service worker also calls the keepalive route after showing a push, at most once
+every six hours, so people who only read their alerts stay signed in. This depends on
+the platform running the worker for that push. A failed session lookup returns a
+retryable 503 instead of the signed-out page.
+
 The subscription repair alert checks only the current device. Registration and
 push-service acceptance do not prove display; delivery receipts are recorded separately.
 Transient network failures, HTTP 429, and HTTP 5xx get up to three transport attempts

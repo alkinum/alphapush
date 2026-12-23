@@ -63,6 +63,48 @@ test('SSR does not consume renewal; keepalive renews the database and forwards s
   db.close();
 });
 
+test('a session lookup failure is retryable and never looks like a sign-out', async () => {
+  let lookups = 0;
+  let lookup = async () => { throw Object.assign(new Error('database unavailable'), { statusCode: 500 }); };
+  const auth = loadTS('src/lib/auth/server.ts', {
+    'cloudflare:workers': { env: {} },
+    './config': { createAuth: () => ({ api: { getSession: () => { lookups++; return lookup(); } } }) },
+  });
+  const { onRequest } = loadTS('src/middleware.ts', { '@/lib/auth': auth, '@/utils/logger': { logger: quiet } });
+  const context = (path, cookie = '__Secure-better-auth.session_token=value') => {
+    const request = new Request('https://app.example' + path, { headers: cookie ? { cookie } : {} });
+    return { request, url: new URL(request.url), isPrerendered: false };
+  };
+  let rendered = 0;
+  const next = async () => { rendered++; return new Response('ok'); };
+  const page = await onRequest(context('/?notificationId=message'), next);
+  assert.equal(page.status, 503);
+  assert.equal(page.headers.get('Retry-After'), '5');
+  assert.match(page.headers.get('Content-Type'), /html/);
+  const api = await onRequest(context('/api/notifications'), next);
+  assert.equal(api.status, 503);
+  assert.ok((await api.json()).error);
+  assert.equal(rendered, 0);
+
+  lookups = 0;
+  for (const skipped of [context('/', ''), context('/api/auth/sign-out'), context('/api/session/keepalive')]) {
+    assert.equal((await onRequest(skipped, next)).status, 200);
+  }
+  assert.equal(lookups, 0);
+
+  // One request shares a lookup. A new request must check again.
+  lookup = async () => ({ user: { email: 'test@example.com' } });
+  const signedIn = context('/');
+  assert.equal((await onRequest(signedIn, next)).status, 200);
+  assert.equal((await auth.getSession(signedIn.request)).user.email, 'test@example.com');
+  assert.equal(lookups, 1);
+  for (const signedOut of [async () => null, async () => { throw Object.assign(new Error('expired'), { statusCode: 401 }); }]) {
+    lookup = signedOut;
+    assert.equal(await auth.getSession(context('/').request), null);
+  }
+  assert.equal(lookups, 3);
+});
+
 test('push transport retries transient failures and respects permanent errors and Retry-After', async () => {
   let responses = [];
   let calls = 0;

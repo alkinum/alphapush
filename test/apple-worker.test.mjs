@@ -24,21 +24,27 @@ function loadTS(path, globals = {}) {
 function startWorker() {
   const handlers = {};
   const requests = [], shown = [], badges = [], opened = [], messages = [];
-  const entries = new Map();
-  const cache = {
+  const entries = new Map(), sessionEntries = new Map(), renewals = [];
+  const createCache = entries => ({
     keys: async () => Array.from(entries.keys(), key => new Request(key)),
     put: async (key, value) => entries.set(key, value),
     delete: async key => entries.delete(key.url || key),
     match: async key => entries.get(key.url || key)?.clone(),
-  };
+  });
+  const session = { status: 200 };
   const registration = { showNotification: async (title, options) => shown.push({ title, ...options }) };
   const context = createContext({
     URL, Response, AbortSignal, atob, TextEncoder, TextDecoder, crypto, console: quiet,
     self: { location: { origin }, registration, addEventListener: (name, cb) => { handlers[name] = cb; } },
     navigator: { setAppBadge: async count => badges.push(count), clearAppBadge: async () => badges.push(0) },
-    caches: { open: async () => cache },
+    caches: { open: async name => createCache(name === 'alphapush-session-v1' ? sessionEntries : entries) },
     clients: { matchAll: async () => [{ postMessage: data => messages.push(data) }], openWindow: async url => opened.push(url) },
     fetch: async (url, init) => {
+      if (url === '/api/session/keepalive') {
+        renewals.push(init);
+        if (session.status === 0) throw new TypeError('offline');
+        return new Response('{}', { status: session.status });
+      }
       const body = init.body && JSON.parse(init.body);
       requests.push({ url, body, headers: init.headers });
       if (body?.notificationId === 'stale') return new Response('', { status: 401 });
@@ -52,7 +58,7 @@ function startWorker() {
     return Promise.all(work);
   };
   const click = (action = '') => dispatch('notificationclick', { action, notification: { ...shown[0], close() {} } });
-  return { dispatch, click, context, registration, requests, shown, badges, opened, messages, entries };
+  return { dispatch, click, context, registration, requests, shown, badges, opened, messages, entries, sessionEntries, renewals, session };
 }
 
 test('classic, declarative JSON and mutable PushEvent all display once with a single identified receipt', async () => {
@@ -129,6 +135,30 @@ test('declarative approval actions use a fresh credential only in the approval r
   assert.deepEqual(approval.body, { approvalId: 'review', state: 'approved' });
   assert.equal(w.opened.length, 0);
   assert.ok(!JSON.stringify(w.messages).includes('demo'));
+});
+
+test('pushes renew the session at most once per interval and retry after temporary failures', async () => {
+  const w = startWorker();
+  const push = () => w.dispatch('push', { notification: proposed });
+  for (const status of [0, 503]) {
+    w.session.status = status;
+    await push();
+    assert.equal(w.sessionEntries.size, 0);
+  }
+  assert.equal(w.shown.length, 2);
+  w.session.status = 200;
+  await Promise.all([push(), push()]);
+  await push();
+  assert.equal(w.renewals.length, 3);
+  assert.equal(w.renewals[2].method, 'POST');
+  assert.equal(w.renewals[2].credentials, 'include');
+  const [key] = w.sessionEntries.keys();
+  w.sessionEntries.set(key, new Response(String(Date.now() - 7 * 60 * 60 * 1000)));
+  w.session.status = 401;
+  await push();
+  await push();
+  assert.equal(w.renewals.length, 4);
+  assert.equal(w.shown.length, 7);
 });
 
 test('external targets preserve the requested URL without forwarding receipt or approval credentials', async () => {

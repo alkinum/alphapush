@@ -16,10 +16,16 @@ export interface GetSessionOptions {
   disableCookieCache?: boolean;
 }
 
+// The middleware, page and header of one request share a single lookup.
+const requestSessions = new WeakMap<Request, AuthSession>();
+
 /**
- * Get the current session from Better Auth
+ * Get the current session from Better Auth.
+ * Returns null only when there is no valid session. Lookup failures are thrown,
+ * so an outage is never mistaken for a sign-out.
  */
 export async function getSession(request: Request, db: D1Database, options: GetSessionOptions = {}): Promise<AuthSession> {
+  if (!options.disableCookieCache && requestSessions.has(request)) return requestSessions.get(request)!;
   const auth = createAuth(db, { baseURL: new URL(request.url).origin });
 
   try {
@@ -28,10 +34,11 @@ export async function getSession(request: Request, db: D1Database, options: GetS
       query: options.disableCookieCache ? { disableCookieCache: true } : undefined,
     });
 
-    return session as SessionWithRole | null;
+    requestSessions.set(request, session as AuthSession);
+    return session as AuthSession;
   } catch (error) {
-    console.error('Error getting session:', error);
-    return null;
+    if ((error as { statusCode?: unknown } | null)?.statusCode === 401) return null;
+    throw error;
   }
 }
 
